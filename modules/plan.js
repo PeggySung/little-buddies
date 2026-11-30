@@ -80,8 +80,15 @@ let reorder = null; // { tripId, day, ids }
 export const isBusy = () => !!document.getElementById('sheet') || !!reorder;
 export function resetPlanUI() { closeSheet(); reorder = null; }
 let sortFromPlan = false; // 從行程頁按「調整順序」進來的，離開時用瀏覽器的上一頁
+let keepDay = false; // 調整完順序回到行程頁時，留在剛剛那天
+// 進入行程頁：旅途中（今天是這趟的某一天）就直接跳到今天，不管上次看到哪一天
+export function enterPlan(t) {
+  if (keepDay) { keepDay = false; return; }
+  const today = todayIn(t.tz), d = tripDays(t).find(x => x.date === today)?.d;
+  if (d) localSet('day:' + t.id, String(d));
+}
 export function exitSort(tripId) {
-  reorder = null;
+  reorder = null; keepDay = true;
   if (sortFromPlan) { sortFromPlan = false; history.back(); }
   else location.replace(`#/trip/${tripId}/plan`);
 }

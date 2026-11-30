@@ -249,3 +249,28 @@ export function animateBars(root, scope) {
     i.animate([{ width: prev + '%' }, { width: now + '%' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.25,1)' });
   });
 }
+
+/* ───────── 說明資訊卡：比較長的說明文字收在右上角的「?」裡，按了才跳出來 ─────────
+   helpBtn(key, label) 放在標題旁邊；bindHelp(root, { key: [標題, 內容 HTML] }) 綁定。
+   跳出來的卡片蓋在最上層，在「記一筆」這種下方面板裡按也不會關掉原本的面板 */
+export const helpBtn = (key, label) => `<button type="button" class="wxhelp" data-help="${esc(key)}" aria-label="${esc(label)}">?</button>`;
+export function infoCard(title, html) {
+  const back = document.activeElement;
+  const bg = document.createElement('div');
+  bg.className = 'dlg-bg';
+  bg.innerHTML = `<div class="dlg info-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="row" style="justify-content:space-between;gap:8px"><h3 class="title" style="margin:0;font-size:18px">${esc(title)}</h3><button type="button" class="iconbtn" data-x aria-label="關閉">✕</button></div>
+    <div class="info-body">${html}</div></div>`;
+  document.body.appendChild(bg);
+  const close = () => {
+    const done = () => { bg.remove(); back?.focus?.(); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+    bg.classList.add('out'); setTimeout(done, 200);
+  };
+  bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-x]')) close(); });
+  bg.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+  $('[data-x]', bg).focus();
+}
+export function bindHelp(root, map) {
+  $$('[data-help]', root).forEach(b => { const v = map[b.dataset.help]; if (v) b.onclick = e => { e.preventDefault(); e.stopPropagation(); infoCard(v[0], v[1]); }; });
+}

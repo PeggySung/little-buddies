@@ -1,7 +1,7 @@
 // 記帳：每種幣別分開結算（日圓的帳用日圓還、台幣的帳用台幣還，不用匯率）
 // 多人付款、各自金額、旅途中先結清、代購、退稅；有人按「已轉帳」後，那個幣別的帳目就鎖定
 import { doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, serverTimestamp, runTransaction, getDocs, query, where, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { $, $$, esc, ic, toast, localGet, localSet, copyText, tabFrom, tabSlide, foldOut, foldIn } from './ui.js';
+import { $, $$, esc, ic, toast, localGet, localSet, copyText, tabFrom, tabSlide, foldOut, foldIn, helpBtn, bindHelp } from './ui.js';
 import { avatarHTML } from './profile.js';
 import { openSheet, closeSheet, kindIcon } from './plan.js';
 import { CUR_NAME, CURRENCIES, todayIn } from './places.js';
@@ -129,8 +129,22 @@ export function rfWeights(e) {
   }
   return Object.keys(w).length ? w : null;
 }
+/* 機場領現金：機場只給紙鈔，零頭領不到。登記人有填「機場實際領到」T 時，
+   T 照他每筆（同幣別、機場領現金）的退稅金額比例分，每筆再照上面的方式分給每件，少領的就照比例攤到每件可以退稅的商品 */
+const rfKey = (cur, u) => `${cur}_${u}`;
+const rfCashOf = (t, cur, u) => { const r = cache[t?.id]?.rfcash?.[rfKey(cur, u)]; return r && typeof r.cash === 'number' ? toC(r.cash) : null; };
+const isCashRf = e => toC(e.refund?.actual) > 0 && !!e.refund?.who && e.refund.way !== 'card';
+function rfAmount(e, t) {
+  const base = toC(e.refund?.actual), who = e.refund?.who;
+  if (!isCashRf(e)) return base;
+  const T = rfCashOf(t, e.cur, who); if (T == null) return base;
+  const all = [...(cache[t.id]?.list || []).filter(x => x.id !== e.id && x.cur === e.cur && x.refund?.who === who && isCashRf(x)), e]
+    .sort((a, b) => String(a.id || '~').localeCompare(String(b.id || '~')));
+  const keys = all.map((_, i) => i), w = Object.fromEntries(all.map((x, i) => [i, toC(x.refund.actual)])), U = unitOf(e.cur), k = T % U === 0 ? U : 1;
+  return (lrAlloc(T / k, keys, w)[all.indexOf(e)] || 0) * k;
+}
 export function exRefund(e, t) {
-  const N = toC(e.refund?.actual), who = e.refund?.who;
+  const N = rfAmount(e, t), who = e.refund?.who;
   if (!(N > 0) || !who) return null;
   const { share, order } = exParts(e, t), rw = rfWeights(e), w = rw || share, U = unitOf(e.cur);
   const keys = rw ? orderOf(t, Object.keys(rw)) : order.filter(m => share[m] > 0);
@@ -255,7 +269,7 @@ const rcClean = rc => ({ ex: !!rc.ex, rate: Number(rc.rate) || 0, low: Number(rc
 /* ───────── 即時資料（只有打開記帳頁時才訂閱）───────── */
 const cache = {};
 export function watchMoney(ctx, tripId, onChange) {
-  const c = cache[tripId] || (cache[tripId] = { list: null, settle: null, clients: null, unsubs: [], listeners: new Set() });
+  const c = cache[tripId] || (cache[tripId] = { list: null, settle: null, clients: null, rfcash: null, unsubs: [], listeners: new Set() });
   c.listeners.add(onChange);
   if (!c.unsubs.length) {
     const err = e => { console.error(e); toast('讀取記帳失敗：' + (e?.code || e?.message)); };
@@ -268,6 +282,10 @@ export function watchMoney(ctx, tripId, onChange) {
     c.unsubs.push(onSnapshot(collection(ctx.S.db, 'trips', tripId, 'clients'), snap => {
       c.clients = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')); c.listeners.forEach(f => f());
     }, err));
+    // 機場實際領到的退稅現金（每人每個幣別一份）。舊的安全規則讀不到時當作沒有，不影響其他功能
+    c.unsubs.push(onSnapshot(collection(ctx.S.db, 'trips', tripId, 'rfcash'), snap => {
+      c.rfcash = Object.fromEntries(snap.docs.map(d => [d.id, d.data()])); c.listeners.forEach(f => f());
+    }, e => { console.warn(e); c.rfcash = {}; c.listeners.forEach(f => f()); }));
   }
   return () => c.listeners.delete(onChange);
 }
@@ -293,7 +311,7 @@ export function renderMoney(ctx, t) {
   const tabs = [['list', '明細'], ...(solo ? [] : [['settle', '結算']]), ['proxy', '代購']];
   host.innerHTML = `<div class="dayhead"><h2 class="title">記帳</h2></div>
     ${tabs.length > 1 ? `<div class="utabs" role="tablist" aria-label="記帳分頁">${tabs.map(([k, l]) => `<button type="button" role="tab" data-mtab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>` : ''}
-    ${tab === 'settle' ? settleHTML(t, list, c.settle) : tab === 'proxy' ? proxyHTML(t, list, me) : listHTML(t, list, me, solo)}`;
+    ${tab === 'settle' ? settleHTML(t, list, c.settle) : tab === 'proxy' ? proxyHTML(t, list, me) : listHTML(t, list, me, solo, c.rfcash || {})}`;
   $$('[data-mtab]', host).forEach(b => b.addEventListener('click', () => { if (b.getAttribute('aria-selected') === 'true') return; tabFrom(b); localSet('mntab:' + t.id, b.dataset.mtab); renderMoney(ctx, t); window.scrollTo(0, 0); tabSlide(host); }));
   $$('[data-ex]', host).forEach(b => b.addEventListener('click', () => editExpense(ctx, t, list.find(e => e.id === b.dataset.ex))));
   $$('[data-mfold]', host).forEach(b => b.addEventListener('click', () => {
@@ -306,6 +324,8 @@ export function renderMoney(ctx, t) {
   $$('[data-mf]', host).forEach(b => b.addEventListener('click', () => { localSet('mnf:' + t.id, b.dataset.mf); renderMoney(ctx, t); }));
   $('#mnMine', host)?.addEventListener('click', () => { localSet('mnmine:' + t.id, localGet('mnmine:' + t.id) === '1' ? null : '1'); renderMoney(ctx, t); });
   $('#mnAdd', host)?.addEventListener('click', () => editExpense(ctx, t, null));
+  $$('[data-rfcs]', host).forEach(b => b.addEventListener('click', () => saveRfCash(ctx, t, b.dataset.rfcs, $(`[data-rfc="${CSS.escape(b.dataset.rfcs)}"]`, host).value)));
+  bindHelp(host, { rfcash: RF_HELP, proxy: PX_HELP });
   $$('[data-settle]', host).forEach(b => b.addEventListener('click', () => doSettle(ctx, t, b.dataset.settle, b)));
   $$('[data-paid]', host).forEach(b => b.addEventListener('click', () => setPaid(ctx, t, b.dataset.paid, b)));
   $('#pxNew', host)?.addEventListener('click', () => clientDialog(ctx, t));
@@ -320,7 +340,7 @@ export function renderMoney(ctx, t) {
   if (fab) { fab.classList.remove('hidden'); fab.onclick = () => editExpense(ctx, t, null); }
 }
 
-function listHTML(t, list, me, solo) {
+function listHTML(t, list, me, solo, rfc) {
   if (!list.length) return `<div class="card empty"><p class="small muted" style="margin:0">還沒有任何記帳。${solo ? '獨旅也可以記，方便看自己花了多少。' : '誰先付錢、要分給哪些人，記下來最後一鍵結算。'}</p>
     <button class="btn pri full" id="mnAdd">${ic.plus}記第一筆</button></div>`;
   // 我的花費：每種幣別一行
@@ -347,9 +367,34 @@ function listHTML(t, list, me, solo) {
         <span>${dayLabel(ds)} <span class="faint">${g.length} 筆・${Object.entries(tot).map(([c, v]) => money(v, c)).join('＋')}</span></span>${ic.down}</button></h3>
       ${open ? `<div class="ck-list">${g.map(e => rowHTML(t, e, me, solo)).join('')}</div>` : ''}</section>`;
   }).join('');
-  return sumCard + filters + (groups || '<div class="card empty"><p class="small muted" style="margin:0">沒有符合的記帳</p></div>');
+  return sumCard + rfCardHTML(t, list, me) + filters + (groups || '<div class="card empty"><p class="small muted" style="margin:0">沒有符合的記帳</p></div>');
 }
 
+// 我的機場退稅現金：登記人是自己、選「機場領現金」的退稅記帳，每種幣別一張
+const RF_HELP = ['機場領退稅現金', `<p>機場退稅選領現金時，<b>只會給紙鈔</b>，零頭會被吃掉，所以實際領到的會比每張收據的退稅金額加起來少。</p>
+  <ol><li>每一筆有退稅的記帳，先照收據填<b>退稅金額</b>，退稅方式選「機場領現金」。</li>
+  <li>在機場領到錢以後，在這裡填<b>實際領到</b>的金額。</li></ol>
+  <p>少領的錢會照每筆的退稅金額比例攤掉；每筆裡面再照每件商品自己的稅分給買的人，所以會<b>平均攤到你每一件可以退稅的商品</b>，大家一起吸收。</p>
+  <p>退到信用卡的不會被吃零頭，不算在這裡。</p>`];
+function rfCardHTML(t, list, me) {
+  const curs = [...new Set(list.filter(e => e.refund?.who === me && isCashRf(e)).map(e => e.cur))];
+  if (!curs.length) return '';
+  return `<section class="card" style="gap:10px"><div class="help-h"><b>🧾 我的機場退稅現金</b>${helpBtn('rfcash', '機場退稅現金說明')}</div>
+    ${curs.map(cur => {
+      const xs = list.filter(e => e.cur === cur && e.refund?.who === me && isCashRf(e)), sum = xs.reduce((n, e) => n + toC(e.refund.actual), 0);
+      const T = rfCashOf(t, cur, me), lock = isLocked(t.id, cur);
+      return `<div class="rfc"><div class="row tiny muted" style="justify-content:space-between"><span>${esc(curName(cur))}・${xs.length} 筆的退稅金額合計</span><span class="num">${money(sum, cur)}</span></div>
+        <div class="row" style="gap:8px"><label class="field" style="flex:1"><span class="tiny">機場實際領到</span><input class="input num" data-rfc="${esc(cur)}" inputmode="decimal" value="${T == null ? '' : esc(String(T / 100))}" placeholder="還沒領" ${lock ? 'disabled' : ''}></label>
+          <button type="button" class="btn" data-rfcs="${esc(cur)}" style="align-self:flex-end" ${lock ? 'disabled' : ''}>儲存</button></div>
+        ${lock ? '<span class="tiny faint">這個幣別已經有人按「已轉帳」，不能改。</span>' : T != null && T < sum ? `<span class="tiny faint">少領的 ${money(sum - T, cur)} 已經照比例攤到每件可以退稅的商品。</span>` : T != null && T > sum ? `<span class="tiny" style="color:var(--danger)">比退稅金額合計還多，請檢查有沒有漏記退稅。</span>` : ''}</div>`;
+    }).join('')}</section>`;
+}
+function saveRfCash(ctx, t, cur, raw) {
+  const me = ctx.S.user.uid, ref = doc(ctx.S.db, 'trips', t.id, 'rfcash', rfKey(cur, me)), v = evalAmt(raw);
+  if (v == null) { write(deleteDoc(ref)); toast('已清除機場實際領到的金額'); return; }
+  if (isNaN(v)) { toast('看不懂這個金額'); return; }
+  write(setDoc(ref, { uid: me, cur, cash: v, updatedAt: serverTimestamp() })); toast('已儲存，退稅會照實際領到的重新分');
+}
 function rowHTML(t, e, me, solo) {
   const p = exParts(e, t), payers = Object.keys(p.paid), split = Object.keys(p.share).filter(u => (p.share[u] || 0) - (p.byOwner[u] || 0) > 0);
   const mine = myPart(e, t, me), locked = isLocked(t.id, e.cur);
@@ -580,13 +625,17 @@ function clientSheet(ctx, t, cid) {
 }
 
 /* ───────── 代購分頁：依負責人列出委託人 ───────── */
+const PX_HELP = ['代購怎麼算', `<p>幫不在這趟的朋友（委託人）買的東西。</p>
+  <ul><li>成本算在<b>負責代購的人</b>身上，不分給大家。</li>
+  <li>負責人自己向委託人收錢：商品含稅價 × 代購匯率。</li>
+  <li>收據有優惠券時，折掉的錢歸負責人；有退稅的話，代購那件的退稅也歸負責人。</li></ul>`];
 function proxyHTML(t, list, me) {
   const cs = clientsOf(t), ms = mems(t);
   // 還沒建檔的名字（舊資料手打的）
   const loose = new Map();
   for (const e of list) (e.proxy || []).forEach(x => { if (toC(x.amount) > 0 && !matchClient(cs, x)) { const k = `${x.owner}|${x.client || ''}`; loose.set(k, { owner: x.owner, name: x.client || '', n: (loose.get(k)?.n || 0) + 1 }); } });
   const owners = orderOf(t, [...cs.map(c => c.owner), ...[...loose.values()].map(l => l.owner)]).filter(u => ms.includes(u) || cs.some(c => c.owner === u));
-  const head = `<p class="tiny faint" style="margin:0">幫不在這趟的朋友買的東西。成本算在負責人身上，不分給大家；負責人自己向委託人收錢。</p>
+  const head = `<div class="help-h"><span class="small muted">幫不在這趟的朋友買的東西</span>${helpBtn('proxy', '代購說明')}</div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" id="pxNew" style="flex:1">${ic.plus}新增委託人</button><button class="btn" id="pxImp">從以前的旅程帶入</button></div>`;
   if (!cs.length && !loose.size) return head + '<div class="card empty"><p class="small muted" style="margin:0">還沒有委託人。先新增，記帳時就能直接選。</p></div>';
   return head + owners.map(u => {
@@ -604,6 +653,18 @@ function proxyHTML(t, list, me) {
 }
 
 /* ───────── 記一筆／編輯 ───────── */
+const RC_HELP = ['照收據填', `<ol><li>上面的「總額（實付）」填收據最下面<b>實際付的錢</b>。</li>
+  <li>收據上每一件商品填一格：<b>單價</b>和<b>數量</b>，小計會自己算。</li>
+  <li>點一下這件是<b>誰的</b>；幫朋友買的點「🛍️ 代購」。</li></ol>
+  <p><b>優惠券、服務費</b>：實付比商品合計少，差的就是優惠券／折扣；多的就是服務費、稅。都會照金額比例分給每一件。代購的委託人還是付原價。</p>
+  <p><b>不含稅的收據</b>：價格旁邊寫「税抜」、最後才加消費稅的，勾「收據上的價格不含稅」，每件會自己加稅。</p>
+  <p><b>食品 8%</b>：日本的食品、飲料稅率是 8%，其他是 10%。收據含稅時勾了不會改要付的錢，只會讓退稅分得比較準。</p>
+  <p><b>退稅</b>：每件分到的退稅，是它自己實際付的錢裡面的稅；勾了「這件沒有退稅」的（例如在日本吃掉、用掉了）不分。</p>`];
+const RF_SHEET_HELP = ['退稅怎麼分', `<ul><li><b>退稅金額</b>：這張收據可以退的稅（照收據或退稅明細填）。照收據逐筆填的話，可以直接按「填入可以退的稅」。</li>
+  <li><b>機場領現金</b>：機場只給紙鈔，零頭會被吃掉。領完錢到「記帳」明細頁的「我的機場退稅現金」填實際領到的，少領的會照比例攤到每件可以退稅的商品。</li>
+  <li><b>退到信用卡</b>：不會被吃零頭，就照這裡填的金額分。</li>
+  <li><b>怎麼分</b>：照收據逐筆填的，照每件自己的稅分給買的人，代購那件的退稅歸負責代購的人；沒有逐筆填的，照每個人在這筆的金額比例分。</li>
+  <li>錢在領到的人手上，結算時會從大家要還他的錢裡扣掉。</li></ul>`];
 function editExpense(ctx, t, e, pre = null) {
   const { S } = ctx, me = S.user.uid, isNew = !e, ms = mems(t), solo = ms.length <= 1;
   const curOpts = [...new Set([t.currency, t.settleCurrency, e?.cur].filter(Boolean))];
@@ -621,7 +682,7 @@ function editExpense(ctx, t, e, pre = null) {
   let rc = pre?.rc ? { ...pre.rc, items: pre.rc.items.map(x => ({ ...x })) } : e?.rcpt ? { ex: !!e.rcpt.ex, rate: e.rcpt.rate ?? 10, low: e.rcpt.low ?? 8, items: e.rcpt.items.map(x => ({ ...x, k: x.k || rk(), price: amtStr(x.price), unit: x.unit == null ? null : amtStr(x.unit), who: { ...(x.who || {}) }, px: x.px ? { ...x.px, cid: x.px.cid || matchClient(clientsOf(t), x.px)?.id || null } : null })) } : null;
   rc?.items.forEach(rcNorm);
   let proxy = rc ? [] : (e?.proxy || []).map(x => ({ ...x, k: x.k || rk(), cid: x.cid || matchClient(clientsOf(t), x)?.id || null, amount: amtStr(x.amount) }));
-  let refund = e?.refund ? { actual: amtStr(e.refund.actual), who: e.refund.who, settled: [...(e.refund.settled || [])] } : null;
+  let refund = e?.refund ? { actual: amtStr(e.refund.actual), who: e.refund.who, way: e.refund.way === 'card' ? 'card' : 'cash', settled: [...(e.refund.settled || [])] } : null;
   let settled = [...(e?.settled || [])];
   let cat = e?.cat || pre?.cat || (isNew ? localGet('mncat:' + t.id) : '') || 'food';
   const moreOpen = !!(proxy.length || refund || settled.length || e?.note);
@@ -649,7 +710,7 @@ function editExpense(ctx, t, e, pre = null) {
       <div class="more-body">
         <div class="field" id="ePxWrap"><span>代購 <span class="tiny faint">（幫不在這趟的朋友買）</span></span><div id="ePx"></div>
           <button type="button" class="btn" id="ePxAdd">${ic.plus}加一件代購</button></div>
-        <div class="field"><label class="row" style="gap:8px"><input type="checkbox" id="eRf" ${refund ? 'checked' : ''}> <span>這筆有退稅（實際退回的金額）</span></label><div id="eRfBox"></div></div>
+        <div class="field"><div class="help-h"><label class="row" style="gap:8px"><input type="checkbox" id="eRf" ${refund ? 'checked' : ''}> <span>這筆有退稅</span></label>${helpBtn('rf', '退稅說明')}</div><div id="eRfBox" style="display:flex;flex-direction:column;gap:10px"></div></div>
         ${solo ? '' : '<div class="field" id="eHowWrap"><span>這筆怎麼還</span><div id="eHow"></div></div>'}
         <label class="field"><span>備註（選填）</span><textarea class="input" id="eNote" rows="2" maxlength="500">${esc(e?.note || '')}</textarea></label>
       </div></details>
@@ -673,7 +734,7 @@ function editExpense(ctx, t, e, pre = null) {
         if (custom) d.shares = Object.fromEntries(split.map(u => [u, evalAmt(shareIn[u]) || 0]));
         d.proxy = proxy.filter(x => (x.owner || solo) && evalAmt(x.amount) > 0).map(x => ({ owner: solo ? me : x.owner, cid: x.cid || null, client: x.client || '', name: x.name || '', amount: evalAmt(x.amount), k: x.k || rk() }));
       }
-      if (refund && evalAmt(refund.actual) > 0 && refund.who) d.refund = { actual: evalAmt(refund.actual), who: refund.who, settled: refund.settled };
+      if (refund && evalAmt(refund.actual) > 0 && refund.who) d.refund = { actual: evalAmt(refund.actual), who: refund.who, way: refund.way || 'cash', settled: refund.settled };
       d.settled = settled; return d;
     };
     const paintLock = () => {
@@ -772,13 +833,7 @@ function editExpense(ctx, t, e, pre = null) {
       const people = ms;
       rc.items.forEach(rcNorm);
       box.innerHTML = `<section class="rc">
-        <b>🧾 收據上的商品</b>
-        <ol class="tiny muted rc-steps">
-          <li>上面的「總額（實付）」填收據最下面<b>實際付的錢</b>。</li>
-          <li>收據上每一件商品填一格：<b>單價</b>和<b>數量</b>，小計會自己算。</li>
-          <li>點一下這件是<b>誰的</b>；幫朋友買的點「🛍️ 代購」。</li>
-        </ol>
-        <p class="tiny faint rc-hint">實付比商品合計少，差的就是優惠券／折扣；多的就是服務費、稅。都會照金額比例分給每一件（代購的委託人還是付原價）。</p>
+        <div class="help-h"><b>🧾 收據上的商品</b>${helpBtn('rc', '照收據填的說明')}</div>
         <label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="rcEx" ${rc.ex ? 'checked' : ''}><span>收據上的價格<b>不含稅</b>（結帳時才另外加稅）</span></label>
         ${rc.ex ? `<div class="row tiny" style="gap:8px;flex-wrap:wrap">稅率 <input class="input num rc-rate" id="rcRate" inputmode="decimal" value="${esc(String(rc.rate))}" aria-label="稅率">%　減免稅率 <input class="input num rc-rate" id="rcLow" inputmode="decimal" value="${esc(String(rc.low))}" aria-label="減免稅率">%<span class="faint">（例如日本食品 8%）</span></div>` : ''}
         <div class="rc-lines">${rc.items.map((x, i) => {
@@ -827,6 +882,7 @@ function editExpense(ctx, t, e, pre = null) {
       $('#rcEx', box).addEventListener('change', ev => { rc.ex = ev.target.checked; paintRc(); });
       $('#rcRate', box)?.addEventListener('input', ev => { rc.rate = ev.target.value; paintRcSum(); });
       $('#rcLow', box)?.addEventListener('input', ev => { rc.low = ev.target.value; paintRcSum(); });
+      bindHelp(box, { rc: RC_HELP });
       paintRcSum(); paintLock();
     };
     const paintRcSum = () => {
@@ -845,7 +901,7 @@ function editExpense(ctx, t, e, pre = null) {
         <div class="row tiny muted" style="justify-content:space-between"><span>商品合計${rc.ex ? '（加稅後）' : ''}</span><span class="num">${money(R.S, cur)}</span></div>
         <div class="row tiny muted" style="justify-content:space-between"><span>${R.D > 0 ? '服務費、稅等' : '優惠券／折扣'}（照比例分給每件）</span><span class="num">${isNaN(a) || !R.D ? '沒有' : money(R.D, cur, true)}</span></div>
         <div class="row tiny" style="justify-content:space-between"><b>實付</b><b class="num">${isNaN(a) ? '—' : money(a, cur)}</b></div>
-        ${refund ? (() => { const w = rfWeights({ amount: (a || 0) / 100, cur, rcpt: rcClean(rc) }), tx = w ? Math.round(Object.values(w).reduce((n, v) => n + v, 0) / U()) * U() : 0;
+        ${refund ? (() => { const tx = rfTax();
           return `<div class="row tiny muted" style="justify-content:space-between"><span>可以退的稅（照每件稅率算，參考用）</span><span class="num">${tx ? money(tx, cur) : '沒有'}</span></div>`; })() : ''}
         ${people.map(u => `<div class="row small" style="justify-content:space-between;gap:8px"><span class="row" style="gap:6px">${av(t, u, 'xs')}${esc(nm(t, u))}</span>
           <span class="num">${R.shares[u] ? money(R.shares[u], cur) : ''}${R.byOwner[u] ? `<span class="tiny faint">${R.shares[u] ? '＋' : ''}代購 ${money(R.byOwner[u], cur)}</span>` : ''}</span></div>`).join('')}
@@ -855,20 +911,32 @@ function editExpense(ctx, t, e, pre = null) {
       $('#rcToEx', box)?.addEventListener('click', () => { rc.ex = true; paintRc(); });
       paintHow();
     };
+    // 照收據逐筆填時，算得出這張收據可以退的稅（四捨五入到幣別單位）
+    const rfTax = () => { if (!rc) return 0; const w = rfWeights({ amount: (A() || 0) / 100, cur, rcpt: rcClean(rc) }); return w ? Math.round(Object.values(w).reduce((n, v) => n + v, 0) / U()) * U() : 0; };
+    const paintRfReal = d => {
+      const fill = $('#eRfFill', s), real = $('#eRfReal', s); if (!fill || !refund) return;
+      const v = rfTax(); fill.hidden = !v || toC(evalAmt(refund.actual)) === v; fill.textContent = v ? `填入可以退的稅 ${money(v, cur)}` : '';
+      const n = d.refund ? rfAmount({ ...d, id: e?.id }, t) : 0, base = toC(d.refund?.actual);
+      real.textContent = d.refund && refund.way !== 'card' && rfCashOf(t, cur, refund.who) != null && n !== base ? `照機場實際領到的現金，這筆實際算 ${money(n, cur)}` : '';
+    };
     const paintRf = () => {
       const box = $('#eRfBox', s);
       if (!refund) { box.innerHTML = ''; return; }
-      box.innerHTML = `<div class="grid2"><label class="field"><span class="tiny">實際退回</span><input class="input num" id="eRfAmt" inputmode="decimal" value="${esc(refund.actual || '')}" placeholder="0"></label>
-        ${solo ? '' : `<label class="field"><span class="tiny">誰領到</span><select class="input" id="eRfWho">${ms.map(u => `<option value="${esc(u)}" ${refund.who === u ? 'selected' : ''}>${esc(nm(t, u))}</option>`).join('')}</select></label>`}</div>
-        <span class="tiny faint">${solo ? '會從這筆的花費扣掉。' : (rc ? '照每件自己的稅退給買的人（食品 8% 退得比較少、勾了「這件沒有退稅」的不分；代購那件的退稅歸負責代購的人），' : '照每個人在這筆的金額比例退給大家（代購那份退給負責人），') + '錢在領到的人手上。'}</span>`;
+      box.innerHTML = `<div class="grid2"><label class="field"><span class="tiny">退稅金額</span><input class="input num" id="eRfAmt" inputmode="decimal" value="${esc(refund.actual || '')}" placeholder="0"></label>
+        ${solo ? '' : `<label class="field"><span class="tiny">誰領到（誰的護照）</span><select class="input" id="eRfWho">${ms.map(u => `<option value="${esc(u)}" ${refund.who === u ? 'selected' : ''}>${esc(nm(t, u))}</option>`).join('')}</select></label>`}</div>
+        <label class="field"><span class="tiny">退稅方式</span><select class="input" id="eRfWay"><option value="cash" ${refund.way !== 'card' ? 'selected' : ''}>機場領現金（只給紙鈔）</option><option value="card" ${refund.way === 'card' ? 'selected' : ''}>退到信用卡或其他</option></select></label>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="linkbtn" id="eRfFill" hidden></button><span class="tiny faint" id="eRfReal"></span></div>`;
+      $('#eRfWay', box).addEventListener('change', ev => { refund.way = ev.target.value; paintHow(); });
+      $('#eRfFill', box).addEventListener('click', () => { const v = rfTax(); if (!v) return; refund.actual = String(v / 100); $('#eRfAmt', box).value = refund.actual; paintHow(); });
       $('#eRfAmt', box).addEventListener('input', ev => { refund.actual = ev.target.value; paintHow(); });
       $('#eRfWho', box)?.addEventListener('change', ev => { refund.who = ev.target.value; paintHow(); });
     };
     const paintHow = () => {
-      const box = $('#eHow', s); if (!box) return;
       const a = A(), d = draft();
+      paintRfReal(d);
+      const box = $('#eHow', s); if (!box) return;
       if (isNaN(a) || !a || !payers.length || (!rc && !split.length)) { box.innerHTML = '<span class="tiny faint">填好總額、付款人和分攤後，這裡會列出這筆誰要還誰。</span>'; return; }
-      const fake = { ...d };
+      const fake = { ...d, id: e?.id };
       const trs = exTransfers(fake, t), R = exRefund(fake, t);
       settled = settled.filter(u => trs.some(x => x.from === u));
       if (refund) refund.settled = (refund.settled || []).filter(u => R && R.parts[u] > 0 && u !== R.who);
@@ -911,7 +979,8 @@ function editExpense(ctx, t, e, pre = null) {
       paintShare(); paintHow();
     }));
     $('#ePxAdd', s).addEventListener('click', () => { proxy.push({ k: rk(), owner: payers[0] || me, cid: null, client: '', name: '', amount: '' }); paintPx(); paintLock(); $$('[data-pxc]', $('#ePx', s)).pop()?.focus(); });
-    $('#eRf', s).addEventListener('change', ev => { refund = ev.target.checked ? { actual: '', who: payers[0] || me, settled: [] } : null; paintRf(); if (rc) paintRc(); paintHow(); paintLock(); });
+    bindHelp(s, { rf: RF_SHEET_HELP });
+    $('#eRf', s).addEventListener('change', ev => { refund = ev.target.checked ? { actual: '', who: payers[0] || me, way: 'cash', settled: [] } : null; paintRf(); if (rc) paintRc(); paintHow(); paintLock(); });
     $('#eRcToggle', s).addEventListener('click', () => {
       if (rc) {
         if (rc.items.some(x => x.price || x.name) && !confirm('改回不分品項？逐筆填的內容會清掉。')) return;
@@ -959,7 +1028,7 @@ function editExpense(ctx, t, e, pre = null) {
         if (custom) { const tot = split.reduce((n, u) => n + toC(evalAmt(shareIn[u]) || 0), 0); if (tot !== a - pxTotal()) return err(`每人分攤的合計 ${money(tot, cur)}，應該是 ${money(a - pxTotal(), cur)}`); }
       }
       if (solo) { d.payer = me; delete d.paid; if (!rc) { d.split = [me]; delete d.shares; } d.settled = []; if (d.refund) d.refund.who = me; }
-      if (refund && !(evalAmt(refund.actual) > 0)) return err('請填實際退回的金額，或取消勾選退稅');
+      if (refund && !(evalAmt(refund.actual) > 0)) return err('請填退稅金額，或取消勾選退稅');
       if (d.refund && toC(d.refund.actual) > a) return err('退稅金額比總額還多');
       const data = { cur, amount: a / 100, name, cat, date, note, split: d.split, settled: d.settled || [], ...stamp };
       if (d.paid) data.paid = d.paid; else data.payer = d.payer;

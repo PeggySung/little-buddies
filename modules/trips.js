@@ -1,10 +1,10 @@
 // 旅程：首頁列表與足跡、開新旅程、旅程頁、邀請碼、加入旅程
 import { doc, collection, query, where, onSnapshot, getDoc, getDocs, setDoc, updateDoc, deleteDoc, arrayUnion, arrayRemove,
   deleteField, writeBatch, serverTimestamp, Timestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { $, $$, esc, ic, toast, copyText, localGet, localSet, tabFrom, tabSlide, navFrom } from './ui.js';
+import { $, $$, esc, ic, toast, copyText, localGet, localSet, tabFrom, tabSlide, navFrom, helpBtn, bindHelp } from './ui.js';
 import { avatarHTML } from './profile.js';
 import { adjustForPeers } from './color.js';
-import { renderPlan, watchItems, isBusy, exitSort, openSheet, closeSheet } from './plan.js';
+import { renderPlan, watchItems, isBusy, exitSort, openSheet, closeSheet, enterPlan } from './plan.js';
 import { renderBook, watchBookings } from './book.js';
 import { renderChecklist, watchChecklist } from './checklist.js';
 import { renderMoney, watchMoney } from './money.js';
@@ -466,7 +466,7 @@ export function renderTrip(ctx, id) {
         ${ms.length === 1 ? '<p class="tiny faint" style="margin:0">目前只有你一個人，就是獨旅。邀請旅伴加入後，記帳會自動出現分攤和結算。</p>' : ''}
       </section>
       ${owner ? `<section class="card">
-        <div class="row" style="justify-content:space-between"><h2 class="title" style="font-size:17px">邀請旅伴</h2></div>
+        <div class="row" style="justify-content:space-between"><h2 class="title" style="font-size:17px">邀請旅伴</h2>${helpBtn('invite', '邀請連結說明')}</div>
         ${invites === null ? '<div class="spinner" style="margin:8px auto"></div>' : cur ? `<div class="invite">
             <div class="row" style="justify-content:space-between;align-items:flex-end">
               <div><div class="tiny faint">邀請碼</div><div class="num code">${esc(cur.id)}</div></div>
@@ -478,7 +478,6 @@ export function renderTrip(ctx, id) {
             </div></div>
           <button type="button" class="invite-more" id="newInvite">換一組新的邀請碼</button>` : `<p class="small muted" style="margin:0">產生邀請連結，傳給小夥伴或旅伴。對方點開、用 Google 登入就能加入。</p>
           <button class="btn pri full" id="newInvite">${ic.plus}產生邀請連結</button>`}
-        <p class="tiny faint" style="margin:0">每趟旅程只有一組邀請碼，大家都用同一個連結加入，${INVITE_DAYS} 天後失效。不想再讓人加入就按「停用」；連結不小心傳錯人，就換一組新的，舊的會馬上失效。</p>
       </section>` : ''}
       ${owner ? `<a class="btn full" href="#/trip/${esc(id)}/edit">${ic.edit}編輯旅程</a>` : ''}
       ${member ? `<button type="button" class="btn full danger" id="leaveTrip">${ic.out}退出這趟旅程</button>` : ''}
@@ -493,6 +492,9 @@ export function renderTrip(ctx, id) {
     $('#leaveTrip')?.addEventListener('click', () => leaveSheet(ctx, t, active));
     $$('[data-kick]').forEach(b => b.addEventListener('click', () => kickSheet(ctx, t, b.dataset.kick, active)));
     $$('[data-share]').forEach(b => b.addEventListener('click', () => shareInvite(t, b.dataset.share, base)));
+    bindHelp(document, { invite: ['邀請連結', `<ul><li>每趟旅程只有<b>一組</b>邀請碼，大家都用同一個連結加入。</li>
+      <li>連結 ${INVITE_DAYS} 天後失效。</li><li>不想再讓人加入，就按「停用」。</li>
+      <li>連結不小心傳錯人，就按「換一組新的邀請碼」，舊的會馬上失效。</li></ul>`] });
     $('#offInvite')?.addEventListener('click', async () => {
       if (!confirm('停用後，這組邀請碼就不能再用來加入。確定嗎？')) return;
       try { await disableMyInvites(ctx, id); toast('已停用'); }
@@ -540,7 +542,7 @@ async function shareInvite(t, code, base) {
    - 一般成員：自己退出。
    - 建立者：可以把成員移出；自己要退出時，把建立者交給另一位小夥伴；
      這趟沒有其他小夥伴的話，整趟旅程直接刪除（不讓旅伴單獨占用資料庫）。 */
-const TRIP_SUBS = ['items', 'checklist', 'expenses', 'shop', 'shopImg', 'clients', 'settle', 'bookings'];
+const TRIP_SUBS = ['items', 'checklist', 'expenses', 'shop', 'shopImg', 'clients', 'settle', 'rfcash', 'bookings'];
 const errText = e => e?.code === 'permission-denied' ? '沒有權限（Firestore 安全規則可能還沒更新）' : (e?.code || e?.message);
 // 停用自己幫這趟旅程產生、還能用的邀請碼
 async function disableMyInvites(ctx, tripId) {
@@ -753,6 +755,7 @@ export function renderTripPlan(ctx, id, sortDay = null) {
   if (sorting) $('.wrap').classList.remove('has-tabs');
   ctx.bindTop(); bindTabs();
   $('#sortBack')?.addEventListener('click', () => exitSort(id));
+  if (!sorting) enterPlan(t); // 旅途中進來，直接看今天
   renderPlan(ctx, t, sortDay);
   if (!unsubs.planFor || unsubs.planFor !== id) {
     unsubs.planFor = id;
