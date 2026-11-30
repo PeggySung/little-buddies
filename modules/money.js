@@ -114,12 +114,27 @@ function lrAlloc(total, keys, w) {
   return out;
 }
 /* 退稅：refund {actual 實際退回金額, who 誰領到, settled 已經把那份拿到的人}
-   照每個人在這筆的應付比例分；錢在 who 手上，等於 who 要把每人那份還給他 */
+   照收據逐筆填的：每件退的是它自己的稅（扣完優惠券後的金額 × 稅率／(100＋稅率)，食品 8%），
+   勾了「這件沒有退稅」的不算；代購那件的退稅歸負責代購的人。實際退回的錢照這個比例分（手續費、零頭大家照比例吸收）
+   沒有逐筆填的：照每個人在這筆的應付比例分。錢在 who 手上，等於 who 要把每人那份還給他 */
+export function rfWeights(e) {
+  const rc = e.rcpt; if (!rc?.items?.length) return null;
+  const R = rcCalc(toC(e.amount), rc, e.cur), w = {};
+  for (const x of R.live) {
+    if (x.noRf || !(x.cost > 0)) continue;
+    const r = x.low ? Number(rc.low) || 0 : Number(rc.rate) || 0, tax = x.cost * r / (100 + r);
+    if (!(tax > 0)) continue;
+    if (x.px) { w[x.px.owner] = (w[x.px.owner] || 0) + tax; continue; }
+    for (const [u, v] of Object.entries(x.parts || {})) if (v > 0) w[u] = (w[u] || 0) + tax * v / x.cost;
+  }
+  return Object.keys(w).length ? w : null;
+}
 export function exRefund(e, t) {
   const N = toC(e.refund?.actual), who = e.refund?.who;
   if (!(N > 0) || !who) return null;
-  const { share, order } = exParts(e, t), keys = order.filter(m => share[m] > 0), U = unitOf(e.cur);
-  const y = N % U === 0 ? lrAlloc(N / U, keys, share) : lrAlloc(N, keys, share), k = N % U === 0 ? U : 1, parts = {};
+  const { share, order } = exParts(e, t), rw = rfWeights(e), w = rw || share, U = unitOf(e.cur);
+  const keys = rw ? orderOf(t, Object.keys(rw)) : order.filter(m => share[m] > 0);
+  const y = N % U === 0 ? lrAlloc(N / U, keys, w) : lrAlloc(N, keys, w), k = N % U === 0 ? U : 1, parts = {};
   for (const m of keys) if (y[m]) parts[m] = y[m] * k;
   const settled = (e.refund.settled || []).filter(m => m !== who && parts[m] > 0);
   return { who, N, parts, settled };
@@ -183,7 +198,7 @@ export function myPart(e, t, u) {
 }
 
 /* ───────── 照收據逐筆填 ─────────
-   rcpt {ex 收據價格不含稅, rate 稅率, low 減免稅率, items [{name, unit 單價, qty 數量, price 小計＝單價×數量, who {成員: 份數}, px {owner, client} 代購, low 用減免稅率, noDisc 不參加折扣}]}
+   rcpt {ex 收據價格不含稅, rate 稅率, low 減免稅率, items [{name, unit 單價, qty 數量, price 小計＝單價×數量, noRf 這件沒有退稅, who {成員: 份數}, px {owner, client} 代購, low 用減免稅率, noDisc 不參加折扣}]}
    1. 未稅時每行先加稅（照幣別的最小單位四捨五入）
    2. 實付 − 品項合計 ＝ 折扣（負）或服務費、稅（正），照每行金額比例分給參加的品項
    3. 每行的成本照份數分給選到的人；代購那行算負責人的
@@ -235,7 +250,7 @@ export function rcNorm(x) {
 }
 const rcClean = rc => ({ ex: !!rc.ex, rate: Number(rc.rate) || 0, low: Number(rc.low) || 0,
   items: rc.items.filter(x => evalAmt(x.price) > 0).map(x => ({ k: x.k || rk(), name: x.name || '', unit: evalAmt(x.unit), qty: Number(halfNum(x.qty)) || 1, price: evalAmt(x.price), who: x.px ? {} : Object.fromEntries(Object.entries(x.who || {}).filter(([, q]) => q > 0)),
-    px: x.px ? { owner: x.px.owner, cid: x.px.cid || null, client: x.px.client || '' } : null, low: !!x.low, noDisc: !!x.noDisc })) });
+    px: x.px ? { owner: x.px.owner, cid: x.px.cid || null, client: x.px.client || '' } : null, low: !!x.low, noDisc: !!x.noDisc, noRf: !!x.noRf })) });
 
 /* ───────── 即時資料（只有打開記帳頁時才訂閱）───────── */
 const cache = {};
@@ -653,7 +668,7 @@ function editExpense(ctx, t, e, pre = null) {
       if (R) {
         d.shares = Object.fromEntries(Object.entries(R.shares).map(([u, v]) => [u, v / 100]));
         d.split = orderOf(t, Object.keys(R.shares)).filter(u => R.shares[u] > 0);
-        d.proxy = R.proxy;
+        d.proxy = R.proxy; d.rcpt = rcClean(rc);
       } else {
         if (custom) d.shares = Object.fromEntries(split.map(u => [u, evalAmt(shareIn[u]) || 0]));
         d.proxy = proxy.filter(x => (x.owner || solo) && evalAmt(x.amount) > 0).map(x => ({ owner: solo ? me : x.owner, cid: x.cid || null, client: x.client || '', name: x.name || '', amount: evalAmt(x.amount), k: x.k || rk() }));
@@ -782,7 +797,8 @@ function editExpense(ctx, t, e, pre = null) {
             <div class="rc-f"><span>這件是誰的？</span><div class="rc-who">${people.map(u => `<button type="button" class="rc-chip" data-rw="${i}:${esc(u)}" aria-pressed="${!x.px && x.who?.[u] > 0}" style="--c:${esc(t.members[u].color || '#999')}">${av(t, u, 'xs')}${esc(nm(t, u))}</button>`).join('')}
               <button type="button" class="rc-chip" data-rpx="${i}" aria-pressed="${!!x.px}">🛍️ 代購</button>${x.px ? cliSel(`data-rcl="${i}"`, x.px, 'input chipsel') : ''}</div></div>
             ${multi ? `<div class="rc-qty"><span class="tiny faint">各分幾份</span>${Object.keys(x.who).filter(u => x.who[u] > 0).map(u => `<label class="tiny row" style="gap:4px">${esc(nm(t, u))}<input class="input num" data-rq="${i}:${esc(u)}" inputmode="numeric" value="${x.who[u]}" aria-label="${esc(nm(t, u))} 幾份"></label>`).join('')}</div>` : ''}
-            <div class="rc-opts">${rc.ex ? `<label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:low" ${x.low ? 'checked' : ''}> 這件用減免稅率（${esc(String(rc.low))}%）</label>` : ''}
+            <div class="rc-opts">${cur === 'JPY' || rc.ex ? `<label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:low" ${x.low ? 'checked' : ''}> ${cur === 'JPY' ? `食品、飲料（稅率 ${esc(String(rc.low))}%）` : `這件用減免稅率（${esc(String(rc.low))}%）`}</label>` : ''}
+              ${refund ? `<label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:noRf" ${x.noRf ? 'checked' : ''}> 這件沒有退稅（例如在日本吃掉、用掉了）</label>` : ''}
               <label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:noDisc" ${x.noDisc ? 'checked' : ''}> 這件不參加折扣（優惠券沒折到這件）</label></div>
             <span class="tiny faint rc-cost" data-rcost="${i}"></span></div>`;
         }).join('')}</div>
@@ -829,6 +845,8 @@ function editExpense(ctx, t, e, pre = null) {
         <div class="row tiny muted" style="justify-content:space-between"><span>商品合計${rc.ex ? '（加稅後）' : ''}</span><span class="num">${money(R.S, cur)}</span></div>
         <div class="row tiny muted" style="justify-content:space-between"><span>${R.D > 0 ? '服務費、稅等' : '優惠券／折扣'}（照比例分給每件）</span><span class="num">${isNaN(a) || !R.D ? '沒有' : money(R.D, cur, true)}</span></div>
         <div class="row tiny" style="justify-content:space-between"><b>實付</b><b class="num">${isNaN(a) ? '—' : money(a, cur)}</b></div>
+        ${refund ? (() => { const w = rfWeights({ amount: (a || 0) / 100, cur, rcpt: rcClean(rc) }), tx = w ? Math.round(Object.values(w).reduce((n, v) => n + v, 0) / U()) * U() : 0;
+          return `<div class="row tiny muted" style="justify-content:space-between"><span>可以退的稅（照每件稅率算，參考用）</span><span class="num">${tx ? money(tx, cur) : '沒有'}</span></div>`; })() : ''}
         ${people.map(u => `<div class="row small" style="justify-content:space-between;gap:8px"><span class="row" style="gap:6px">${av(t, u, 'xs')}${esc(nm(t, u))}</span>
           <span class="num">${R.shares[u] ? money(R.shares[u], cur) : ''}${R.byOwner[u] ? `<span class="tiny faint">${R.shares[u] ? '＋' : ''}代購 ${money(R.byOwner[u], cur)}</span>` : ''}</span></div>`).join('')}
         ${R.looksEx ? `<div class="lock-note"><span>商品合計乘上 ${Math.round(a / R.S * 100) - 100}% 左右剛好是實付，收據上的價格可能<b>不含稅</b>。<button type="button" class="linkbtn" id="rcToEx">改成不含稅</button></span></div>` : ''}
@@ -842,7 +860,7 @@ function editExpense(ctx, t, e, pre = null) {
       if (!refund) { box.innerHTML = ''; return; }
       box.innerHTML = `<div class="grid2"><label class="field"><span class="tiny">實際退回</span><input class="input num" id="eRfAmt" inputmode="decimal" value="${esc(refund.actual || '')}" placeholder="0"></label>
         ${solo ? '' : `<label class="field"><span class="tiny">誰領到</span><select class="input" id="eRfWho">${ms.map(u => `<option value="${esc(u)}" ${refund.who === u ? 'selected' : ''}>${esc(nm(t, u))}</option>`).join('')}</select></label>`}</div>
-        <span class="tiny faint">${solo ? '會從這筆的花費扣掉。' : '照每個人在這筆的金額比例退給大家（代購那份退給負責人），錢在領到的人手上。'}</span>`;
+        <span class="tiny faint">${solo ? '會從這筆的花費扣掉。' : (rc ? '照每件自己的稅退給買的人（食品 8% 退得比較少、勾了「這件沒有退稅」的不分；代購那件的退稅歸負責代購的人），' : '照每個人在這筆的金額比例退給大家（代購那份退給負責人），') + '錢在領到的人手上。'}</span>`;
       $('#eRfAmt', box).addEventListener('input', ev => { refund.actual = ev.target.value; paintHow(); });
       $('#eRfWho', box)?.addEventListener('change', ev => { refund.who = ev.target.value; paintHow(); });
     };
@@ -873,7 +891,7 @@ function editExpense(ctx, t, e, pre = null) {
     };
     const all = () => { paintAmtHint(); paintPaid(); paintShare(); paintRcSum(); paintHow(); paintLock(); };
     // 幣別
-    const setCur = c => { cur = c; $$('[data-cur]', s).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cur === c))); $('#eCurOther', s).value = curOpts.includes(c) ? '' : c; $('#eCurOther', s).classList.toggle('on', !curOpts.includes(c)); all(); };
+    const setCur = c => { cur = c; $$('[data-cur]', s).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cur === c))); $('#eCurOther', s).value = curOpts.includes(c) ? '' : c; $('#eCurOther', s).classList.toggle('on', !curOpts.includes(c)); all(); if (rc) paintRc(); }; // 換幣別時「食品 8%」要不要顯示會變
     $$('[data-cur]', s).forEach(b => b.addEventListener('click', () => setCur(b.dataset.cur)));
     $('#eCurOther', s).addEventListener('change', ev => { if (ev.target.value) setCur(ev.target.value); else setCur(curOpts[0]); });
     $('#eAmt', s).addEventListener('input', () => { paintAmtHint(); paintShare(); paintRcSum(); $('#ePaidSum', s) && paintPaid(); paintHow(); });
@@ -893,7 +911,7 @@ function editExpense(ctx, t, e, pre = null) {
       paintShare(); paintHow();
     }));
     $('#ePxAdd', s).addEventListener('click', () => { proxy.push({ k: rk(), owner: payers[0] || me, cid: null, client: '', name: '', amount: '' }); paintPx(); paintLock(); $$('[data-pxc]', $('#ePx', s)).pop()?.focus(); });
-    $('#eRf', s).addEventListener('change', ev => { refund = ev.target.checked ? { actual: '', who: payers[0] || me, settled: [] } : null; paintRf(); paintHow(); paintLock(); });
+    $('#eRf', s).addEventListener('change', ev => { refund = ev.target.checked ? { actual: '', who: payers[0] || me, settled: [] } : null; paintRf(); if (rc) paintRc(); paintHow(); paintLock(); });
     $('#eRcToggle', s).addEventListener('click', () => {
       if (rc) {
         if (rc.items.some(x => x.price || x.name) && !confirm('改回不分品項？逐筆填的內容會清掉。')) return;
@@ -904,7 +922,7 @@ function editExpense(ctx, t, e, pre = null) {
         proxy = []; custom = false;
         rc.items.push(rcNorm({ k: rk(), name: '', unit: '', qty: 1, who: solo ? { [me]: 1 } : {}, px: null, low: false, noDisc: false }));
       }
-      paintRc(); paintPx(); paintShare(); paintHow(); paintLock();
+      paintRc(); paintPx(); paintShare(); paintRf(); paintHow(); paintLock();
       if (rc) $('.rc-name', s)?.focus();
     });
     paintPx(); paintRf(); paintRc(); all();
