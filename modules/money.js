@@ -668,7 +668,7 @@ function editExpense(ctx, t, e, pre = null) {
     };
     const paintAmtHint = () => {
       const raw = $('#eAmt', s).value, v = evalAmt(raw);
-      $('#eAmtHint', s).textContent = v == null ? '可以直接打算式，例如 1200+850' : isNaN(v) ? '看不懂這個金額' : /[+\-*/×÷＋－]/.test(raw.replace(/^-/, '')) ? `＝ ${money(toC(v), cur)}` : money(toC(v), cur);
+      $('#eAmtHint', s).textContent = v == null ? '可以直接打算式，例如 1200+850' : isNaN(v) ? '看不懂這個金額' : /[+\-*/×÷＋－]/.test(raw.replace(/^-/, '')) ? `＝ ${money(toC(v), cur)}` : '可以直接打算式，例如 1200+850'; // 只有打算式才顯示結果
       $('#eAmtHint', s).style.color = v != null && isNaN(v) ? 'var(--danger)' : '';
     };
     // 輸入框重畫後把游標放回原位
@@ -748,7 +748,7 @@ function editExpense(ctx, t, e, pre = null) {
       $$('[data-pxc]', box).forEach(sel => sel.addEventListener('change', () => pickClient(proxy[+sel.dataset.pxc], sel.value, () => { paintPx(); paintShare(); paintHow(); paintLock(); $(`[data-pxc="${sel.dataset.pxc}"]`, box)?.focus(); })));
     };
     /* ── 照收據逐筆填 ── */
-    const newLine = () => { const prev = rc.items[rc.items.length - 1]; return rcNorm({ k: rk(), name: '', unit: '', qty: 1, who: prev && !prev.px ? { ...prev.who } : solo ? { [me]: 1 } : {}, px: prev?.px ? { ...prev.px } : null, low: false, noDisc: false }); };
+    const newLine = () => rcNorm({ k: rk(), name: '', unit: '', qty: 1, who: solo ? { [me]: 1 } : {}, px: null, low: false, noDisc: false }); // 新的一件不預選是誰的，避免忘了改
     const paintRc = () => {
       const box = $('#eRcWrap', s), tg = $('#eRcToggle', s);
       tg.innerHTML = rc ? '改回不分品項' : `🧾 照收據逐筆填<span class="tiny">一張收據很多人買、有代購時用：每行點一下是誰的，折扣和稅自動照比例分</span>`;
@@ -771,7 +771,7 @@ function editExpense(ctx, t, e, pre = null) {
           return `<div class="rc-line" data-li="${i}">
             <div class="rc-head"><span class="rc-no">第 ${i + 1} 件</span>
               <button type="button" class="linkbtn" data-rdel="${i}" style="color:var(--danger)" aria-label="刪除第 ${i + 1} 件">刪除這件</button></div>
-            <label class="rc-f"><span>品名（選填）</span><input class="input rc-name" data-ri="${i}" data-k="name" maxlength="60" value="${esc(x.name || '')}" placeholder="例如：牙刷"></label>
+            <label class="rc-f"><span>品名（選填）</span><input class="input rc-name" data-ri="${i}" data-k="name" maxlength="60" value="${esc(x.name || '')}" placeholder="例如：零食"></label>
             <div class="rc-calc">
               <label><span class="lb">單價</span><input class="input num" data-ru="${i}" inputmode="decimal" value="${esc(x.unit)}" placeholder="0" aria-label="第 ${i + 1} 件單價"></label>
               <span class="rc-op" aria-hidden="true">×</span>
