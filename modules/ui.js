@@ -272,5 +272,5 @@ export function infoCard(title, html) {
   $('[data-x]', bg).focus();
 }
 export function bindHelp(root, map) {
-  $$('[data-help]', root).forEach(b => { const v = map[b.dataset.help]; if (v) b.onclick = e => { e.preventDefault(); e.stopPropagation(); infoCard(v[0], v[1]); }; });
+  $$('[data-help]', root).forEach(b => { const m = map[b.dataset.help]; if (m) b.onclick = e => { e.preventDefault(); e.stopPropagation(); const v = typeof m === 'function' ? m() : m; infoCard(v[0], v[1]); }; }); // 內容可以是函式：按下去的當下才決定（例如照幣別換說明）
 }
