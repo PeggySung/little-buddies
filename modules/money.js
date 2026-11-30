@@ -183,7 +183,7 @@ export function myPart(e, t, u) {
 }
 
 /* ───────── 照收據逐筆填 ─────────
-   rcpt {ex 收據價格未稅, rate 稅率, low 減免稅率, items [{name, price, who {成員: 份數}, px {owner, client} 代購, low 用減免稅率, noDisc 不參加折扣}]}
+   rcpt {ex 收據價格不含稅, rate 稅率, low 減免稅率, items [{name, unit 單價, qty 數量, price 小計＝單價×數量, who {成員: 份數}, px {owner, client} 代購, low 用減免稅率, noDisc 不參加折扣}]}
    1. 未稅時每行先加稅（照幣別的最小單位四捨五入）
    2. 實付 − 品項合計 ＝ 折扣（負）或服務費、稅（正），照每行金額比例分給參加的品項
    3. 每行的成本照份數分給選到的人；代購那行算負責人的
@@ -197,17 +197,18 @@ export function rcCalc(A, rc, cur) {
     return { ...x, i, base, taxed };
   });
   rows.forEach(x => {
-    if (x.price !== '' && x.price != null && isNaN(x.base)) err.push(`第 ${x.i + 1} 行的價格看不懂`);
-    else if (x.taxed > 0 && !x.px && !Object.values(x.who || {}).some(q => q > 0)) err.push(`第 ${x.i + 1} 行${x.name ? `「${x.name}」` : ''}還沒選是誰的`);
-    if (x.taxed > 0 && x.px && (!x.px.owner || (!x.px.cid && !x.px.client))) err.push(`第 ${x.i + 1} 行的代購要選委託人`);
+    if (x.price !== '' && x.price != null && isNaN(x.base)) err.push(`第 ${x.i + 1} 件的單價看不懂`);
+    else if (x.qtyBad && String(x.unit ?? '').trim()) err.push(`第 ${x.i + 1} 件的數量看不懂（要填 1 以上的整數）`);
+    else if (x.taxed > 0 && !x.px && !Object.values(x.who || {}).some(q => q > 0)) err.push(`第 ${x.i + 1} 件${x.name ? `「${x.name}」` : ''}還沒選是誰的`);
+    if (x.taxed > 0 && x.px && (!x.px.owner || (!x.px.cid && !x.px.client))) err.push(`第 ${x.i + 1} 件的代購要選委託人`);
   });
   const live = rows.filter(x => x.taxed > 0), S = live.reduce((n, x) => n + x.taxed, 0);
   const D = isNaN(A) ? 0 : A - S;
   const join = live.filter(x => !x.noDisc), pool = join.length ? join : live;
   const keys = pool.map(x => x.i), w = Object.fromEntries(pool.map(x => [x.i, x.taxed]));
   const mag = Math.abs(D), k = mag % U === 0 ? U : 1, al = mag ? lrAlloc(mag / k, keys, w) : {};
-  live.forEach(x => { x.cost = x.taxed + Math.sign(D) * (al[x.i] || 0) * k; x.charge = D < 0 ? x.taxed : x.cost; if (x.cost < 0) err.push(`第 ${x.i + 1} 行折完變成負的，請檢查實付或「不參加折扣」`); });
-  if (live.length && !isNaN(A) && S && Math.abs(D) > S * 0.3) warn.push(D < 0 ? `品項合計比實付多 ${money(-D, cur)}，是不是多打了一行？` : `實付比品項合計多 ${money(D, cur)}，是不是漏了一行？`);
+  live.forEach(x => { x.cost = x.taxed + Math.sign(D) * (al[x.i] || 0) * k; x.charge = D < 0 ? x.taxed : x.cost; if (x.cost < 0) err.push(`第 ${x.i + 1} 件折完變成負的，請檢查實付或「不參加折扣」`); });
+  if (live.length && !isNaN(A) && S && Math.abs(D) > S * 0.3) warn.push(D < 0 ? `商品合計比實付多 ${money(-D, cur)}，是不是多打了一件？` : `實付比商品合計多 ${money(D, cur)}，是不是漏了一件？`);
   const shares = {}, byOwner = {}, proxy = [];
   for (const x of live) {
     if (x.px) { byOwner[x.px.owner] = (byOwner[x.px.owner] || 0) + x.cost; proxy.push({ owner: x.px.owner, cid: x.px.cid || null, client: x.px.client || '', name: x.name || '', amount: x.cost / 100, charge: x.charge / 100, k: x.k || rk() }); continue; }
@@ -219,8 +220,21 @@ export function rcCalc(A, rc, cur) {
   const looksEx = !rc.ex && live.length && D > 0 && S && A / S > 1.04 && A / S < 1.16;
   return { rows, live, S, D, shares, byOwner, proxy, err, warn, looksEx };
 }
+// 每一件：單價 × 數量 ＝ 小計（price），小計不能自己改。舊資料只有 price，就當成單價、數量 1
+const halfNum = v => String(v ?? '').trim().replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+export function rcSync(x) {
+  const u = evalAmt(x.unit), qs = halfNum(x.qty), q = qs === '' ? 1 : Number(qs);
+  x.qtyBad = !(Number.isInteger(q) && q > 0 && q < 10000);
+  x.price = u == null ? '' : isNaN(u) ? String(x.unit) : x.qtyBad ? '' : String(Math.round(u * q * 100) / 100);
+  return x;
+}
+export function rcNorm(x) {
+  if (x.unit == null) { x.unit = x.price == null ? '' : String(x.price); x.qty = 1; }
+  x.unit = String(x.unit); if (x.qty == null || x.qty === '') x.qty = 1;
+  return rcSync(x);
+}
 const rcClean = rc => ({ ex: !!rc.ex, rate: Number(rc.rate) || 0, low: Number(rc.low) || 0,
-  items: rc.items.filter(x => evalAmt(x.price) > 0).map(x => ({ k: x.k || rk(), name: x.name || '', price: evalAmt(x.price), who: x.px ? {} : Object.fromEntries(Object.entries(x.who || {}).filter(([, q]) => q > 0)),
+  items: rc.items.filter(x => evalAmt(x.price) > 0).map(x => ({ k: x.k || rk(), name: x.name || '', unit: evalAmt(x.unit), qty: Number(halfNum(x.qty)) || 1, price: evalAmt(x.price), who: x.px ? {} : Object.fromEntries(Object.entries(x.who || {}).filter(([, q]) => q > 0)),
     px: x.px ? { owner: x.px.owner, cid: x.px.cid || null, client: x.px.client || '' } : null, low: !!x.low, noDisc: !!x.noDisc })) });
 
 /* ───────── 即時資料（只有打開記帳頁時才訂閱）───────── */
@@ -589,7 +603,8 @@ function editExpense(ctx, t, e, pre = null) {
   let custom = !!(e?.shares && Object.keys(e.shares).length) && !e?.rcpt;
   const shareIn = {}; if (custom) for (const [u, v] of Object.entries(e.shares)) shareIn[u] = amtStr(v);
   // 照收據逐筆填：有 rcpt 的舊記帳直接打開
-  let rc = pre?.rc ? { ...pre.rc, items: pre.rc.items.map(x => ({ ...x })) } : e?.rcpt ? { ex: !!e.rcpt.ex, rate: e.rcpt.rate ?? 10, low: e.rcpt.low ?? 8, items: e.rcpt.items.map(x => ({ ...x, k: x.k || rk(), price: amtStr(x.price), who: { ...(x.who || {}) }, px: x.px ? { ...x.px, cid: x.px.cid || matchClient(clientsOf(t), x.px)?.id || null } : null })) } : null;
+  let rc = pre?.rc ? { ...pre.rc, items: pre.rc.items.map(x => ({ ...x })) } : e?.rcpt ? { ex: !!e.rcpt.ex, rate: e.rcpt.rate ?? 10, low: e.rcpt.low ?? 8, items: e.rcpt.items.map(x => ({ ...x, k: x.k || rk(), price: amtStr(x.price), unit: x.unit == null ? null : amtStr(x.unit), who: { ...(x.who || {}) }, px: x.px ? { ...x.px, cid: x.px.cid || matchClient(clientsOf(t), x.px)?.id || null } : null })) } : null;
+  rc?.items.forEach(rcNorm);
   let proxy = rc ? [] : (e?.proxy || []).map(x => ({ ...x, k: x.k || rk(), cid: x.cid || matchClient(clientsOf(t), x)?.id || null, amount: amtStr(x.amount) }));
   let refund = e?.refund ? { actual: amtStr(e.refund.actual), who: e.refund.who, settled: [...(e.refund.settled || [])] } : null;
   let settled = [...(e?.settled || [])];
@@ -733,38 +748,51 @@ function editExpense(ctx, t, e, pre = null) {
       $$('[data-pxc]', box).forEach(sel => sel.addEventListener('change', () => pickClient(proxy[+sel.dataset.pxc], sel.value, () => { paintPx(); paintShare(); paintHow(); paintLock(); $(`[data-pxc="${sel.dataset.pxc}"]`, box)?.focus(); })));
     };
     /* ── 照收據逐筆填 ── */
-    const newLine = () => { const prev = rc.items[rc.items.length - 1]; return { k: rk(), name: '', price: '', who: prev && !prev.px ? { ...prev.who } : solo ? { [me]: 1 } : {}, px: prev?.px ? { ...prev.px } : null, low: false, noDisc: false }; };
+    const newLine = () => { const prev = rc.items[rc.items.length - 1]; return rcNorm({ k: rk(), name: '', unit: '', qty: 1, who: prev && !prev.px ? { ...prev.who } : solo ? { [me]: 1 } : {}, px: prev?.px ? { ...prev.px } : null, low: false, noDisc: false }); };
     const paintRc = () => {
       const box = $('#eRcWrap', s), tg = $('#eRcToggle', s);
       tg.innerHTML = rc ? '改回不分品項' : `🧾 照收據逐筆填<span class="tiny">一張收據很多人買、有代購時用：每行點一下是誰的，折扣和稅自動照比例分</span>`;
       tg.classList.toggle('on', !!rc);
       if (!rc) { box.innerHTML = ''; return; }
       const people = ms;
+      rc.items.forEach(rcNorm);
       box.innerHTML = `<section class="rc">
-        <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><b>🧾 收據品項</b>
-          <label class="row tiny" style="gap:6px"><input type="checkbox" id="rcEx" ${rc.ex ? 'checked' : ''}> 收據價格是未稅</label></div>
-        <p class="tiny faint rc-hint">上面的總額填收據最下面的<b>實付</b>。實付比品項合計少的部分就是<b>優惠券／折扣</b>，會照比例分給每行（代購的委託人還是付含稅價）。</p>
+        <b>🧾 收據上的商品</b>
+        <ol class="tiny muted rc-steps">
+          <li>上面的「總額（實付）」填收據最下面<b>實際付的錢</b>。</li>
+          <li>收據上每一件商品填一格：<b>單價</b>和<b>數量</b>，小計會自己算。</li>
+          <li>點一下這件是<b>誰的</b>；幫朋友買的點「🛍️ 代購」。</li>
+        </ol>
+        <p class="tiny faint rc-hint">實付比商品合計少，差的就是優惠券／折扣；多的就是服務費、稅。都會照金額比例分給每一件（代購的委託人還是付原價）。</p>
+        <label class="row small" style="gap:8px;align-items:flex-start"><input type="checkbox" id="rcEx" ${rc.ex ? 'checked' : ''}><span>收據上的價格<b>不含稅</b>（結帳時才另外加稅）</span></label>
         ${rc.ex ? `<div class="row tiny" style="gap:8px;flex-wrap:wrap">稅率 <input class="input num rc-rate" id="rcRate" inputmode="decimal" value="${esc(String(rc.rate))}" aria-label="稅率">%　減免稅率 <input class="input num rc-rate" id="rcLow" inputmode="decimal" value="${esc(String(rc.low))}" aria-label="減免稅率">%<span class="faint">（例如日本食品 8%）</span></div>` : ''}
         <div class="rc-lines">${rc.items.map((x, i) => {
           const multi = !x.px && Object.keys(x.who || {}).filter(u => x.who[u] > 0).length > 1;
           return `<div class="rc-line" data-li="${i}">
-            <div class="rc-top"><span class="rc-no">${i + 1}</span>
-              <input class="input rc-name" data-ri="${i}" data-k="name" maxlength="60" value="${esc(x.name || '')}" placeholder="品名（選填）" aria-label="第 ${i + 1} 行品名">
-              <input class="input num rc-price" data-ri="${i}" data-k="price" inputmode="decimal" value="${esc(x.price)}" placeholder="價格" aria-label="第 ${i + 1} 行價格">
-              <button type="button" class="iconbtn" data-rmore="${i}" aria-label="第 ${i + 1} 行更多設定" aria-expanded="${!!x.open}">⋯</button></div>
-            <div class="rc-who">${people.map(u => `<button type="button" class="rc-chip" data-rw="${i}:${esc(u)}" aria-pressed="${!x.px && x.who?.[u] > 0}" style="--c:${esc(t.members[u].color || '#999')}">${av(t, u, 'xs')}${esc(nm(t, u))}</button>`).join('')}
-              <button type="button" class="rc-chip" data-rpx="${i}" aria-pressed="${!!x.px}">🛍️ 代購</button>${x.px ? cliSel(`data-rcl="${i}"`, x.px, 'input chipsel') : ''}</div>
-            ${multi ? `<div class="rc-qty"><span class="tiny faint">幾份</span>${Object.keys(x.who).filter(u => x.who[u] > 0).map(u => `<label class="tiny row" style="gap:4px">${esc(nm(t, u))}<input class="input num" data-rq="${i}:${esc(u)}" inputmode="numeric" value="${x.who[u]}" aria-label="${esc(nm(t, u))} 幾份"></label>`).join('')}</div>` : ''}
-            ${x.open ? `<div class="rc-opts">${rc.ex ? `<label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:low" ${x.low ? 'checked' : ''}> 用減免稅率（${esc(String(rc.low))}%）</label>` : ''}
-              <label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:noDisc" ${x.noDisc ? 'checked' : ''}> 不參加折扣（優惠券沒折到這件）</label>
-              <button type="button" class="linkbtn" data-rdel="${i}" style="align-self:flex-start;color:var(--danger)">刪除這行</button></div>` : ''}
+            <div class="rc-head"><span class="rc-no">第 ${i + 1} 件</span>
+              <button type="button" class="linkbtn" data-rdel="${i}" style="color:var(--danger)" aria-label="刪除第 ${i + 1} 件">刪除這件</button></div>
+            <label class="rc-f"><span>品名（選填）</span><input class="input rc-name" data-ri="${i}" data-k="name" maxlength="60" value="${esc(x.name || '')}" placeholder="例如：牙刷"></label>
+            <div class="rc-calc">
+              <label><span class="lb">單價</span><input class="input num" data-ru="${i}" inputmode="decimal" value="${esc(x.unit)}" placeholder="0" aria-label="第 ${i + 1} 件單價"></label>
+              <span class="rc-op" aria-hidden="true">×</span>
+              <label><span class="lb">數量</span><input class="input num" data-rqt="${i}" inputmode="numeric" value="${esc(String(x.qty))}" placeholder="1" aria-label="第 ${i + 1} 件數量"></label>
+              <span class="rc-op" aria-hidden="true">＝</span>
+              <div><span class="lb">小計${rc.ex ? '（不含稅）' : ''}</span><output class="rc-sub num" data-rsub="${i}" aria-label="第 ${i + 1} 件小計，自動計算"></output></div>
+            </div>
+            <div class="rc-f"><span>這件是誰的？</span><div class="rc-who">${people.map(u => `<button type="button" class="rc-chip" data-rw="${i}:${esc(u)}" aria-pressed="${!x.px && x.who?.[u] > 0}" style="--c:${esc(t.members[u].color || '#999')}">${av(t, u, 'xs')}${esc(nm(t, u))}</button>`).join('')}
+              <button type="button" class="rc-chip" data-rpx="${i}" aria-pressed="${!!x.px}">🛍️ 代購</button>${x.px ? cliSel(`data-rcl="${i}"`, x.px, 'input chipsel') : ''}</div></div>
+            ${multi ? `<div class="rc-qty"><span class="tiny faint">各分幾份</span>${Object.keys(x.who).filter(u => x.who[u] > 0).map(u => `<label class="tiny row" style="gap:4px">${esc(nm(t, u))}<input class="input num" data-rq="${i}:${esc(u)}" inputmode="numeric" value="${x.who[u]}" aria-label="${esc(nm(t, u))} 幾份"></label>`).join('')}</div>` : ''}
+            <div class="rc-opts">${rc.ex ? `<label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:low" ${x.low ? 'checked' : ''}> 這件用減免稅率（${esc(String(rc.low))}%）</label>` : ''}
+              <label class="row tiny" style="gap:6px"><input type="checkbox" data-rflag="${i}:noDisc" ${x.noDisc ? 'checked' : ''}> 這件不參加折扣（優惠券沒折到這件）</label></div>
             <span class="tiny faint rc-cost" data-rcost="${i}"></span></div>`;
         }).join('')}</div>
-        <button type="button" class="btn" id="rcAdd">${ic.plus}加一行</button>
+        <button type="button" class="btn" id="rcAdd">${ic.plus}再加一件商品</button>
         <div id="rcSum"></div></section>`;
       const upd = (i, k, v) => { rc.items[i][k] = v; };
       $$('[data-rcl]', box).forEach(sel => sel.addEventListener('change', () => pickClient(rc.items[+sel.dataset.rcl].px, sel.value, () => { paintRc(); $(`[data-rcl="${sel.dataset.rcl}"]`, box)?.focus(); })));
       $$('[data-ri]', box).forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { upd(+el.dataset.ri, el.dataset.k, el.value); paintRcSum(); }));
+      $$('[data-ru]', box).forEach(el => el.addEventListener('input', () => { const x = rc.items[+el.dataset.ru]; x.unit = el.value; rcSync(x); paintRcSum(); }));
+      $$('[data-rqt]', box).forEach(el => el.addEventListener('input', () => { const x = rc.items[+el.dataset.rqt]; x.qty = el.value; rcSync(x); paintRcSum(); }));
       $$('[data-rw]', box).forEach(b => b.addEventListener('click', () => {
         const [i, u] = b.dataset.rw.split(':'), x = rc.items[+i];
         if (x.px) { x.px = null; x.who = {}; }
@@ -777,9 +805,8 @@ function editExpense(ctx, t, e, pre = null) {
         paintRc(); $(`[data-rpx="${b.dataset.rpx}"]`, box)?.focus();
       }));
       $$('[data-rq]', box).forEach(el => el.addEventListener('input', () => { const [i, u] = el.dataset.rq.split(':'); const q = Math.max(0, Math.round(Number(el.value) || 0)); rc.items[+i].who[u] = q || 1; paintRcSum(); }));
-      $$('[data-rmore]', box).forEach(b => b.addEventListener('click', () => { const x = rc.items[+b.dataset.rmore]; x.open = !x.open; paintRc(); $(`[data-rmore="${b.dataset.rmore}"]`, box)?.focus(); }));
       $$('[data-rflag]', box).forEach(c => c.addEventListener('change', () => { const [i, k] = c.dataset.rflag.split(':'); rc.items[+i][k] = c.checked; paintRcSum(); }));
-      $$('[data-rdel]', box).forEach(b => b.addEventListener('click', () => { rc.items.splice(+b.dataset.rdel, 1); if (!rc.items.length) rc.items.push(newLine()); paintRc(); }));
+      $$('[data-rdel]', box).forEach(b => b.addEventListener('click', () => { const x = rc.items[+b.dataset.rdel]; if ((x.price || x.name) && !confirm(`刪除第 ${+b.dataset.rdel + 1} 件${x.name ? `「${x.name}」` : ''}？`)) return; rc.items.splice(+b.dataset.rdel, 1); if (!rc.items.length) rc.items.push(newLine()); paintRc(); }));
       $('#rcAdd', box).addEventListener('click', () => { rc.items.push(newLine()); paintRc(); const n = $$('.rc-name', box).pop(); n?.focus(); }); // 新的一行先填品名
       $('#rcEx', box).addEventListener('change', ev => { rc.ex = ev.target.checked; paintRc(); });
       $('#rcRate', box)?.addEventListener('input', ev => { rc.rate = ev.target.value; paintRcSum(); });
@@ -790,19 +817,21 @@ function editExpense(ctx, t, e, pre = null) {
       const box = $('#rcSum', s); if (!box || !rc) return;
       const R = rcNow(), a = A();
       for (const x of R.rows) {
+        const sub = $(`[data-rsub="${x.i}"]`, s);
+        if (sub) sub.textContent = x.price === '' || isNaN(x.base) ? '—' : money(x.base, cur);
         const el = $(`[data-rcost="${x.i}"]`, s); if (!el) continue;
         const l = R.live.find(y => y.i === x.i);
-        el.textContent = !l ? '' : l.px ? `→ ${money(l.cost, cur)}（${nm(t, l.px.owner)} 的代購${l.px.client ? `・${l.px.client}` : ''}）${l.charge !== l.cost ? `・向委託人收 ${money(l.charge, cur)}（含稅價，不扣優惠券）` : ''}`
-          : l.parts && Object.keys(l.parts).length ? `→ ${money(l.cost, cur)}${Object.keys(l.parts).length > 1 ? `：${Object.entries(l.parts).map(([u, v]) => `${nm(t, u)} ${money(v, cur)}`).join('、')}` : ''}` : '';
+        el.textContent = !l ? '' : l.px ? `這件最後算 ${money(l.cost, cur)}（${nm(t, l.px.owner)} 的代購${l.px.client ? `・${l.px.client}` : ''}）${l.charge !== l.cost ? `・向委託人收 ${money(l.charge, cur)}（含稅價，不扣優惠券）` : ''}`
+          : l.parts && Object.keys(l.parts).length ? (l.cost === l.taxed && Object.keys(l.parts).length < 2 ? '' : `這件最後算 ${money(l.cost, cur)}${l.cost !== l.taxed ? '（含分到的折扣／服務費）' : ''}${Object.keys(l.parts).length > 1 ? `：${Object.entries(l.parts).map(([u, v]) => `${nm(t, u)} ${money(v, cur)}`).join('、')}` : ''}`) : '';
       }
       const people = orderOf(t, [...Object.keys(R.shares), ...Object.keys(R.byOwner)]).filter(u => R.shares[u] || R.byOwner[u]);
       box.innerHTML = `<div class="rc-sum">
-        <div class="row tiny muted" style="justify-content:space-between"><span>品項合計${rc.ex ? '（含稅）' : ''}</span><span class="num">${money(R.S, cur)}</span></div>
-        <div class="row tiny muted" style="justify-content:space-between"><span>${R.D > 0 ? '服務費、稅等' : '優惠券／折扣'}（照比例分給每行）</span><span class="num">${isNaN(a) || !R.D ? '沒有' : money(R.D, cur, true)}</span></div>
+        <div class="row tiny muted" style="justify-content:space-between"><span>商品合計${rc.ex ? '（加稅後）' : ''}</span><span class="num">${money(R.S, cur)}</span></div>
+        <div class="row tiny muted" style="justify-content:space-between"><span>${R.D > 0 ? '服務費、稅等' : '優惠券／折扣'}（照比例分給每件）</span><span class="num">${isNaN(a) || !R.D ? '沒有' : money(R.D, cur, true)}</span></div>
         <div class="row tiny" style="justify-content:space-between"><b>實付</b><b class="num">${isNaN(a) ? '—' : money(a, cur)}</b></div>
         ${people.map(u => `<div class="row small" style="justify-content:space-between;gap:8px"><span class="row" style="gap:6px">${av(t, u, 'xs')}${esc(nm(t, u))}</span>
           <span class="num">${R.shares[u] ? money(R.shares[u], cur) : ''}${R.byOwner[u] ? `<span class="tiny faint">${R.shares[u] ? '＋' : ''}代購 ${money(R.byOwner[u], cur)}</span>` : ''}</span></div>`).join('')}
-        ${R.looksEx ? `<div class="lock-note"><span>品項合計乘上 ${Math.round(a / R.S * 100) - 100}% 左右剛好是實付，收據可能是<b>未稅價</b>。<button type="button" class="linkbtn" id="rcToEx">改成未稅</button></span></div>` : ''}
+        ${R.looksEx ? `<div class="lock-note"><span>商品合計乘上 ${Math.round(a / R.S * 100) - 100}% 左右剛好是實付，收據上的價格可能<b>不含稅</b>。<button type="button" class="linkbtn" id="rcToEx">改成不含稅</button></span></div>` : ''}
         ${[...R.err, ...R.warn].map(m => `<p class="tiny" style="margin:0;color:var(--danger)">⚠ ${esc(m)}</p>`).join('')}
       </div>`;
       $('#rcToEx', box)?.addEventListener('click', () => { rc.ex = true; paintRc(); });
@@ -867,13 +896,13 @@ function editExpense(ctx, t, e, pre = null) {
     $('#eRf', s).addEventListener('change', ev => { refund = ev.target.checked ? { actual: '', who: payers[0] || me, settled: [] } : null; paintRf(); paintHow(); paintLock(); });
     $('#eRcToggle', s).addEventListener('click', () => {
       if (rc) {
-        if (rc.items.some(x => x.price) && !confirm('改回不分品項？逐筆填的內容會清掉。')) return;
+        if (rc.items.some(x => x.price || x.name) && !confirm('改回不分品項？逐筆填的內容會清掉。')) return;
         rc = null;
       } else {
         // 一般代購移進收據，當作各自一行
-        rc = { ex: false, rate: cur === 'JPY' ? 10 : 10, low: cur === 'JPY' ? 8 : 5, items: proxy.filter(x => evalAmt(x.amount) > 0).map(x => ({ k: x.k || rk(), name: x.name || '', price: x.amount, who: {}, px: { owner: solo ? me : x.owner, cid: x.cid || null, client: x.client || '' }, low: false, noDisc: false })) };
+        rc = { ex: false, rate: cur === 'JPY' ? 10 : 10, low: cur === 'JPY' ? 8 : 5, items: proxy.filter(x => evalAmt(x.amount) > 0).map(x => rcNorm({ k: x.k || rk(), name: x.name || '', unit: x.amount, qty: 1, who: {}, px: { owner: solo ? me : x.owner, cid: x.cid || null, client: x.client || '' }, low: false, noDisc: false })) };
         proxy = []; custom = false;
-        rc.items.push({ k: rk(), name: '', price: '', who: solo ? { [me]: 1 } : {}, px: null, low: false, noDisc: false });
+        rc.items.push(rcNorm({ k: rk(), name: '', unit: '', qty: 1, who: solo ? { [me]: 1 } : {}, px: null, low: false, noDisc: false }));
       }
       paintRc(); paintPx(); paintShare(); paintHow(); paintLock();
       if (rc) $('.rc-name', s)?.focus();
@@ -902,7 +931,7 @@ function editExpense(ctx, t, e, pre = null) {
       if (payers.length > 1) { const tot = payers.reduce((n, u) => n + toC(evalAmt(paidIn[u]) || 0), 0); if (tot !== a) return err(`每人付的合計 ${money(tot, cur)}，和總額 ${money(a, cur)} 不一樣`); }
       if (rc) {
         const R = rcNow();
-        if (!R.live.length) return err('收據至少要有一行有價格');
+        if (!R.live.length) return err('收據至少要有一件商品填了單價');
         if (R.err.length) return err(R.err[0]);
         d.rcpt = rcClean(rc);
       } else {

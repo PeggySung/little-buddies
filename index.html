@@ -212,17 +212,24 @@ details.more[open] summary::before { content: "－"; }
 .sheet:focus { outline: none; }
 .rc-lines { display: flex; flex-direction: column; gap: 10px; }
 .rc-line { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: var(--card); border: 1.5px solid var(--line); }
-.rc-top { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 7.5em) auto; gap: 6px; align-items: center; }
-.rc-top .input { min-height: 42px; padding: 0 10px; }
-.rc-price { text-align: right; font-weight: 700; }
-.rc-no { font-family: var(--f-num); font-size: 12px; font-weight: 800; color: var(--ink3); min-width: 1.4em; text-align: center; }
+.rc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rc-no { font-size: 13px; font-weight: 800; color: var(--ink2); }
+.rc-f { display: flex; flex-direction: column; gap: 4px; }
+.rc-f > span, .rc-calc span.lb { font-size: 12px; font-weight: 700; color: var(--ink3); }
+.rc-f .input, .rc-calc .input { min-height: 42px; padding: 0 10px; }
+.rc-calc { display: grid; grid-template-columns: minmax(0, 1.25fr) auto minmax(0, .75fr) auto minmax(0, 1.25fr); gap: 6px; align-items: end; }
+.rc-calc label, .rc-calc > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rc-calc .input { text-align: right; font-weight: 700; width: 100%; }
+.rc-op { font-weight: 800; color: var(--ink3); line-height: 42px; }
+.rc-sub { min-height: 42px; display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; border-radius: 12px; background: var(--sunk); border: 1.5px dashed var(--line2); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 2px; line-height: 1.55; }
 .rc-who { display: flex; gap: 6px; flex-wrap: wrap; }
 .rc-chip { min-height: 36px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px 2px 3px; border-radius: 999px; border: 1.5px solid var(--line2); background: var(--card); color: var(--ink2); font-size: 13px; font-weight: 700; cursor: pointer; }
 .rc-chip[data-rpx] { padding-left: 10px; }
 .rc-chip[aria-pressed="true"] { background: var(--acc-soft); border-color: var(--acc); color: var(--sel-ink); }
 .rc-qty { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .rc-qty .input { width: 3.4em; min-height: 36px; padding: 0 6px; text-align: center; }
-.rc-opts { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1.5px dashed var(--line); }
+.rc-opts { display: flex; flex-direction: column; gap: 6px; }
 .rc-cost:empty { display: none; }
 .input.rc-rate { width: 4em; min-height: 36px; padding: 0 6px; text-align: center; }
 .rc-sum { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 12px; background: var(--card); }
@@ -693,8 +700,8 @@ html:not([data-theme="dark"]) #wxbg.wx-snow .p-night { background: linear-gradie
 .wxtop > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 13px; font-weight: 700; color: var(--ink2); }
 .wxtop > span svg { width: 14px; height: 14px; display: inline; flex: none; color: var(--stamp); }
 .wxtop small { font-weight: 500; font-size: 11.5px; color: var(--ink3); margin-left: 4px; }
-.wxhelp { flex: none; width: 32px; height: 32px; margin: -4px -6px -4px 0; border-radius: 8px; border: 0; background: none; color: var(--ink3); font: inherit; font-size: 15px; font-weight: 700; line-height: 1; cursor: pointer; display: grid; place-items: center; opacity: .75; } /* 輕量的「?」：沒有外框，點的範圍維持 32px */
-.wxhelp:hover { background: var(--sunk); opacity: 1; color: var(--ink2); }
+.wxhelp { flex: none; width: 30px; height: 30px; margin: -3px -4px -3px 0; border-radius: 50%; border: 0; background: var(--sunk); color: var(--ink2); font: inherit; font-size: 14px; font-weight: 800; line-height: 1; cursor: pointer; display: grid; place-items: center; } /* 圓形底色的「?」：一看就知道是可以按的說明按鈕 */
+.wxhelp:hover { background: var(--acc-soft); color: var(--sel-ink); }
 .wxhelp:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 2px; }
 .wxhelp-sec { display: flex; flex-direction: column; gap: 6px; }
 .wxhelp-sec h4 { margin: 0; font-size: 15px; }

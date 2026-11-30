@@ -37,20 +37,44 @@ const norm = v => String(v || '').trim().toLowerCase();
 const sameItem = (a, b) => norm(a.name) === norm(b.name) && norm(a.place) === norm(b.place);
 
 /* ───────── 照片 ───────── */
-async function shrink(file, max, limit) {
-  const url = URL.createObjectURL(file);
+// Android 從相簿（尤其是 Google 相簿這類雲端照片）選的檔，第一次讀的時候常常還沒下載完，解碼就失敗；
+// 所以先把整個檔讀進來，讀不到或解不開就等一下再試，最多 4 次
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function decodePic(file) {
+  let last;
+  for (let n = 0; n < 4; n++) {
+    if (n) await wait(500 * n);
+    try {
+      const buf = await file.arrayBuffer();
+      if (!buf.byteLength) throw new Error('檔案是空的');
+      const blob = new Blob([buf], { type: file.type || 'image/jpeg' });
+      if (window.createImageBitmap) { try { const bm = await createImageBitmap(blob); return { src: bm, w: bm.width, h: bm.height, done: () => bm.close?.() }; } catch (e) { last = e; } }
+      const url = URL.createObjectURL(blob), img = new Image();
+      try { img.src = url; await img.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+      return { src: img, w: img.naturalWidth, h: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+    } catch (e) { last = e; }
+  }
+  throw last || new Error('照片讀不到');
+}
+function toData(src, w, h, max, limit) {
+  const k = Math.min(1, max / Math.max(w, h));
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+  cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+  for (const q of [0.8, 0.65, 0.5, 0.38]) {
+    let d = cv.toDataURL('image/webp', q);
+    if (!d.startsWith('data:image/webp')) d = cv.toDataURL('image/jpeg', q);
+    if (d.length < limit) return { d, cv };
+  }
+  throw new Error('圖片太大');
+}
+// 解碼一次，做出 800px 大圖和 160px 縮圖
+async function makePhoto(file) {
+  const p = await decodePic(file);
   try {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-    const cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
-    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-    for (const q of [0.8, 0.65, 0.5, 0.38]) {
-      let d = cv.toDataURL('image/webp', q);
-      if (!d.startsWith('data:image/webp')) d = cv.toDataURL('image/jpeg', q);
-      if (d.length < limit) return d;
-    }
-    throw new Error('圖片太大');
-  } finally { URL.revokeObjectURL(url); }
+    const big = toData(p.src, p.w, p.h, 800, 700000);
+    const thumb = toData(big.cv, big.cv.width, big.cv.height, 160, 14000);
+    return { big: big.d, thumb: thumb.d };
+  } finally { p.done(); }
 }
 const IMG_CACHE = 'lb-shop-img';
 const imgKey = id => new URL('__shopimg/' + encodeURIComponent(id), location.href).href;
@@ -156,7 +180,7 @@ async function toggleBought(ctx, t, x) {
   if (x.cid) {
     await ensureMoney(ctx, t);
     const c = clientsOf(t).find(k => k.id === x.cid);
-    if (c) rc = { ex: false, rate: 10, low: 8, items: [{ k: rk(), name, price: amt ? String(amt) : '', who: {}, px: { owner: c.owner, cid: c.id, client: c.name }, low: !!x.food, noDisc: false }] };
+    if (c) rc = { ex: false, rate: 10, low: 8, items: [{ k: rk(), name: x.name, unit: Number(x.budget) > 0 ? String(x.budget) : '', qty, who: {}, px: { owner: c.owner, cid: c.id, client: c.name }, low: !!x.food, noDisc: false }] };
   }
   addExpenseFrom(ctx, t, { name: x.name, cur: x.cur || t.currency, amount: amt || null, cat: 'shop', split: [me], rc,
     hint: rc ? '已從購物清單帶入代購項目，價格先用預算，請照收據改。' : '已從購物清單帶入，金額先用預算，請照收據改。',
@@ -197,8 +221,12 @@ async function editShop(ctx, t, x) {
     paintPhoto();
     $('#sFile', s).addEventListener('change', async ev => {
       const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return;
-      try { photo = { big: await shrink(f, 800, 700000), thumb: await shrink(f, 160, 14000) }; paintPhoto(); }
-      catch { toast('這張照片處理不了，換一張試試'); }
+      const box = $('#sPhoto', s), save = $('#sSave', s);
+      box.innerHTML = '<div class="row small muted" style="gap:8px;min-height:48px"><span class="spinner" style="width:20px;height:20px" aria-hidden="true"></span>照片處理中…</div>';
+      save.disabled = true;
+      try { photo = await makePhoto(f); }
+      catch (e) { console.error(e); toast('這張照片處理不了，換一張試試'); }
+      finally { save.disabled = false; if (s.isConnected) paintPhoto(); }
     });
     $('#sCli', s).addEventListener('change', async ev => {
       const v = ev.target.value;
