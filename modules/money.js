@@ -822,7 +822,7 @@ function editExpense(ctx, t, e, pre = null) {
     };
     const paintPx = () => {
       const box = $('#ePx', s);
-      $('#ePxWrap', s).classList.toggle('hidden', !!rc);
+      $('#ePxWrap', s).classList.toggle('hidden', !!rc); paintRfField();
       if (rc) return;
       box.innerHTML = proxy.map((x, i) => `<div class="px-line">
         <div class="grid2"><label class="field"><span class="tiny">委託人</span>${cliSel(`data-pxc="${i}"`, x)}</label>
@@ -938,10 +938,11 @@ function editExpense(ctx, t, e, pre = null) {
       real.textContent = d.refund && refund.way !== 'card' && rfCashOf(t, cur, refund.who) != null && n !== base ? `照${isJp(cur) ? '機場' : ''}實際領到的現金，這筆實際算 ${money(n, cur)}` : '';
     };
     // 台幣不用退稅：不顯示「這筆有退稅」（以前已經記了退稅的還是顯示，才能取消）
+    // 照收據逐筆填時，代購是在每件裡選，摺起來的標題就不寫代購
     const paintRfField = () => {
       const off = noRefund(cur) && !refund;
       $('#eRfField', s).hidden = off;
-      $('#eMoreSum', s).textContent = ['代購', off ? '' : '退稅', solo ? '' : '這筆怎麼還', '備註'].filter(Boolean).join('、');
+      $('#eMoreSum', s).textContent = [rc ? '' : '代購', off ? '' : '退稅', solo ? '' : '這筆怎麼還', '備註'].filter(Boolean).join('、');
     };
     const paintRf = () => {
       const box = $('#eRfBox', s);

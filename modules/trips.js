@@ -161,7 +161,7 @@ function fpStats(d, fp, on = null) {
   const n = { country: d.countries.length, trip: fp.length, buddy: d.people.length };
   return `<div class="stats fp-stats three" role="tablist" aria-label="足跡明細">${FP_TABS.map(([k, l, tab]) => `<a href="#/footprints/${tab}" role="tab" class="${on === tab ? 'on' : ''}" ${on === tab ? 'aria-selected="true"' : ''} aria-label="${n[k]} ${l}，看明細"><b class="num">${n[k]}</b><span class="tiny faint">${l}</span></a>`).join('')}</div>`;
 }
-const ROT = [-9, 7, -4, 10, -12, 5, -7, 12, -3];
+// 郵戳並排（首頁足跡、足跡頁）時不旋轉，排起來才整齊；單獨一枚（旅程卡片、旅程頁）才歪一點
 export function renderHome(ctx) {
   const { S } = ctx;
   const uid = S.user.uid;
@@ -185,22 +185,44 @@ export function renderHome(ctx) {
       <section class="card fp-card">
         <h2 class="title" style="font-size:17px">我的足跡</h2>
         ${fpStats(fpData(S, fp), fp)}
-        <div class="stamps">${head}${shown.map((t, i) => stampHTML(t, 60, ROT[i])).join('')}${tail}</div>
+        <div class="stamps">${head}${shown.map(t => stampHTML(t, 60, 0)).join('')}${tail}</div>
       </section>
       ${core ? `<a class="btn pri full" href="#/new">${ic.plus}開新旅程</a>` : ''}
+      <button type="button" class="btn full" id="joinByCode">🎟️ 用邀請碼加入旅程</button>
       ${!mine ? '<div class="spinner" style="margin:24px auto" role="status" aria-label="載入中"></div>'
         : active === 0 ? `<section class="card empty"><p class="small muted" style="margin:0">${doneN
           ? (core ? '目前沒有規劃中的旅程。按上面的「開新旅程」開始規劃下一趟吧！' : '目前沒有規劃中的旅程。小夥伴邀請你加入下一趟後，會出現在這裡。')
           : core ? '還沒有旅程。按上面的「開新旅程」開始規劃，再邀請小夥伴和旅伴加入。'
-          : '小夥伴邀請你加入旅程後，旅程會出現在這裡。收到邀請連結就直接點開吧！'}</p></section>`
+          : '小夥伴邀請你加入旅程後，旅程會出現在這裡。收到邀請連結就直接點開，或按上面的「用邀請碼加入旅程」輸入邀請碼。'}</p></section>`
         : groups.filter(([, ts]) => ts.length).map(([k, ts]) => `<section class="sec">
             <h2 class="sec-h">${STATUS_LABEL[k]}${k === 'now' ? '<span class="live-dot" aria-hidden="true"></span>' : ''}</h2>${ts.map(t => tripCard(t, uid)).join('')}</section>`).join('')}
       ${doneN ? `<a class="card done-link" href="#/done"><span>已結束的旅程</span><span class="small muted row" style="gap:2px">${doneN} 趟${ic.chev}</span></a>` : ''}
       <p class="tiny faint" style="text-align:center;margin:0">小夥伴粗企玩 ${APP_VERSION}</p>
     </div>`;
     ctx.bindTop();
+    $('#joinByCode')?.addEventListener('click', joinSheet);
   };
   draw();
+}
+// 手動輸入邀請碼：可以只打 6 碼，也可以貼整個邀請連結
+function joinSheet() {
+  openSheet(`${sheetHead('用邀請碼加入旅程')}
+    <label class="field"><span>邀請碼</span><input class="input num" id="jcCode" maxlength="300" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="例如：K7MQ2X" style="font-size:22px;letter-spacing:.12em;text-transform:uppercase"></label>
+    <p class="tiny faint" style="margin:0">輸入小夥伴給你的 6 碼邀請碼，或直接貼上整個邀請連結。</p>
+    <p class="tiny" id="jcErr" style="margin:0;color:var(--danger)" hidden></p>
+    <div class="sheet-acts"><button class="btn" data-close>取消</button><button class="btn pri" id="jcGo">加入</button></div>`, s => {
+    const inp = $('#jcCode', s), errEl = $('#jcErr', s);
+    const go = () => {
+      const raw = inp.value.trim(), m = raw.match(/[?&#]join=([A-Za-z0-9]+)/) || raw.match(/#\/join\/([A-Za-z0-9]+)/);
+      const code = (m ? m[1] : raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      if (!/^[A-Z0-9]{6}$/.test(code)) { errEl.textContent = '邀請碼看起來不對，請再檢查一次（6 個英文字母或數字）'; errEl.hidden = false; inp.focus(); return; }
+      closeSheet(true); location.hash = `#/join/${code}`;
+    };
+    inp.addEventListener('input', () => { errEl.hidden = true; });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    $('#jcGo', s).addEventListener('click', go);
+    setTimeout(() => inp.focus(), 50);
+  });
 }
 
 /* ───────── 已結束的旅程：跟首頁一樣的旅程卡片，依年份分開，照旅遊時間由早到晚 ───────── */
@@ -261,7 +283,7 @@ export function renderFootprints(ctx, tab) {
     body = years.map(([y, ts]) => `<section class="sec">
         <h2 class="sec-h"><span class="num">${esc(y)}</span>・${ts.length} 趟</h2>
         <div class="stamp-book">${ts.map((t, i) => `<a class="stamp-cell" href="#/trip/${esc(t.id)}">
-            ${stampHTML(t, 76, ROT[i % ROT.length])}
+            ${stampHTML(t, 76, 0)}
             <b class="small ellip">${esc(t.name)}</b>
             <span class="tiny faint num">${fmtRange(t.start, t.end)}</span>
             ${tripStatus(t) === 'now' ? `<span class="chip">${STATUS_LABEL.now}</span>` : ''}
