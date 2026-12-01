@@ -309,9 +309,7 @@ function drawWorld(ctx, fp, d) {
     if (!host.isConnected) return;
     const { v, miss } = fpVisits(fp);
     const lit = new Map([...v].map(([id, x]) => [id, x.trips.length]));
-    const chips = [];
-    d.countries.forEach(c => { const cc = c.code === OTHER ? countryByName(c.name) : c.code; if (cc && !chips.some(x => x.cc === cc)) chips.push({ cc, label: c.name }); });
-    mountWorldMap(host, { lit, chips, label: regionTitle, onRegion: id => regionSheet(ctx, id, v.get(id)) });
+    const wm = mountWorldMap(host, { lit, label: regionTitle, onRegion: id => regionSheet(ctx, id, v.get(id), () => wm.select(null)) });
     const lead = `<p class="tiny faint wm-sum">已點亮 <b class="num">${v.size}</b> 個地區・<b class="num">${d.countries.length}</b> 個國家。去過越多次顏色越深。</p>`;
     const uid = ctx.S.user.uid;
     $('#wmMiss').innerHTML = lead + (miss.length ? `<section class="wm-miss">
@@ -326,7 +324,7 @@ function drawWorld(ctx, fp, d) {
   });
 }
 // 點亮的地區：地區名稱、去過幾次、郵戳、旅程清單（點了到那趟旅程）
-function regionSheet(ctx, id, x) {
+function regionSheet(ctx, id, x, onClose) {
   if (!x) return;
   const r = regionById(id), cc = id.slice(0, 2);
   const sub = r ? [countryBy(cc)?.name, r.area && r.area !== r.name ? r.area + '地方' : ''].filter(Boolean).join('・') : '';
@@ -339,32 +337,14 @@ function regionSheet(ctx, id, x) {
       ${avatarsRow(t, 4)}<span class="trip-go" aria-hidden="true">${ic.chev}</span></a>`).join('')}</div>`, s => {
     const bg = s.parentNode;
     bg.addEventListener('click', e => { if (e.target === bg) closeSheet(); }); // 點外面關掉（這裡沒有要填的東西）
+    // 卡片關掉時，地圖上的選取也拿掉
+    const mo = new MutationObserver(() => { if (bg.id !== 'sheet') { mo.disconnect(); onClose?.(); } });
+    mo.observe(bg, { attributes: true, attributeFilter: ['id'] });
     s.querySelectorAll('.wm-trips a').forEach(a => a.addEventListener('click', () => closeSheet(true)));
   });
 }
 
 /* ───────── 我的足跡：上面三個數字可以切換明細（國家、旅程列表、旅伴） ───────── */
-// 國旗：用國家代碼組成國旗 emoji；「其他國家」用地球
-// 有些電腦（例如 Windows）沒有國旗 emoji，會變成兩個字母：偵測到的話改成置中的國家代碼文字
-let flagOk = null;
-function canFlag() {
-  if (flagOk !== null) return flagOk;
-  try {
-    const c = document.createElement('canvas'); c.width = c.height = 24;
-    const g = c.getContext('2d', { willReadFrequently: true }); g.textBaseline = 'top'; g.font = '20px sans-serif'; g.fillText('🇯🇵', 0, 0);
-    const d = g.getImageData(0, 0, 24, 24).data;
-    flagOk = false;
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3] && (Math.abs(d[i] - d[i + 1]) > 40 || Math.abs(d[i + 1] - d[i + 2]) > 40)) { flagOk = true; break; } // 有彩色＝有國旗
-  } catch { flagOk = false; }
-  return flagOk;
-}
-const flagEmoji = code => {
-  if (!/^[A-Z]{2}$/.test(code || '') || code === OTHER) return { s: '🌏' };
-  return canFlag() ? { s: String.fromCodePoint(...[...code].map(ch => 0x1F1A5 + ch.charCodeAt(0))) } : { s: code, txt: true };
-};
-// 展開狀態記在這次開著的 app 裡；沒點過就是展開
-const fpOpenState = {};
-const fpOpen = (tab, name) => fpOpenState[tab + ':' + name] ?? true; // 預設全部展開
 // 旅程清單：淺米灰圓角區塊，旅程名稱為主，右邊日期和箭頭
 const tripLines = ts => `<div class="fp-r-trips">${[...ts].sort(byStart).map(t => `<a href="#/trip/${esc(t.id)}">
   <span class="fp-t-name">${esc(t.name)}</span><span class="fp-t-date num">${fmtRange(t.start, t.end)}</span>${ic.chev}</a>`).join('')}</div>`;
@@ -387,27 +367,9 @@ export function renderFootprints(ctx, tab) {
             ${tripStatus(t) === 'now' ? `<span class="chip">${STATUS_LABEL.now}</span>` : ''}
             <span class="trip-go" aria-hidden="true">${ic.chev}</span></a>`).join('')}</div></section>`).join('');
   } else if (tab === 'country') {
-    // 上面是世界地圖（去過的地區點亮），下面是國家＋地區的展開卡片
-    // 國家、地區都照第一次去的時間由早到晚（fpData 本來就照時間收集）
+    // 世界地圖（去過的地區點亮）；點地區看去過的旅程
     body = `<section class="card wm-card"><div id="wmHost"><div class="spinner" style="margin:60px auto" role="status" aria-label="地圖載入中"></div></div></section>
-      <div id="wmMiss"></div>` + d.countries.map(c => {
-      const rs = d.regions.filter(r => r.country === c.name);
-      const open = fpOpen(tab, c.name);
-      const fl = flagEmoji(c.code);
-      return `<section class="fp-country${open ? ' open' : ''}">
-        <button type="button" class="fp-c-head" data-fpc="${esc(c.name)}" aria-expanded="${open}">
-          <span class="flag${fl.txt ? ' txt' : ''}" aria-hidden="true">${esc(fl.s)}</span>
-          <span class="fp-c-name">${esc(c.name)}</span>
-          <span class="badge">${c.trips.length} 趟 · ${rs.length} 地區</span>
-          <span class="fp-chev" aria-hidden="true">${ic.chev}</span>
-        </button>
-        <div class="fp-c-body"><div><div class="fp-c-inner">
-          ${rs.map(r => `<div class="fp-rg">
-            <div class="fp-r-head">${ic.pin}<b class="fp-r-name">${esc(r.whole ? '（沒有填城市）' : r.name)}</b>${r.trips.length > 1 ? `<span class="badge sm">${r.trips.length} 趟</span>` : ''}</div>
-            ${tripLines(r.trips)}
-          </div>`).join('')}
-        </div></div></div></section>`;
-    }).join('');
+      <div id="wmMiss"></div>`;
   } else {
     body = d.people.length ? d.people.map(x => `<section class="card fp-item">
         <div class="row">${avatarHTML(x.m)}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
@@ -422,12 +384,6 @@ export function renderFootprints(ctx, tab) {
   </div>`;
   ctx.bindTop();
   if (tab === 'country' && fp.length) drawWorld(ctx, fp, d);
-  // 國家卡片展開／收合（不重畫整頁，用 CSS 動畫）
-  $$('[data-fpc]').forEach(b => b.addEventListener('click', () => {
-    const card = b.closest('.fp-country'), on = !card.classList.contains('open');
-    card.classList.toggle('open', on); b.setAttribute('aria-expanded', String(on));
-    fpOpenState[tab + ':' + b.dataset.fpc] = on;
-  }));
   // 切換明細：原地換內容（不算換頁，不跳回頂端、整頁不晃），網址跟著換但不疊上一頁；只有下面的內容淡入
   $$('.fp-stats a').forEach(a => a.addEventListener('click', e => {
     e.preventDefault();

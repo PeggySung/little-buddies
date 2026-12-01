@@ -358,7 +358,6 @@ div.sh-main { cursor: default; }
   .fp-r-trips a:hover { background: var(--acc-soft); }
   .fp-r-trips a:hover > svg { color: var(--ink); }
   .stamp-cell:hover, .fp-li:hover, .stamps-link:hover, .wm-trips a:hover, .city-opt:hover { background: var(--sunk); }
-  .wm-chip:hover { border-color: var(--acc); }
   .fp-li:hover .trip-go, .stamps-link:hover .stamps-go { color: var(--ink); }
   .done-link:hover, .card.trip:hover { border-color: var(--acc); }
 }
@@ -389,11 +388,6 @@ div.sh-main { cursor: default; }
 [data-theme="dark"] { --map-sea: #161D27; --map-land: #344051; --map-line: #161D27; }
 .wm-card { padding: 12px; gap: 0; }
 .wm { display: flex; flex-direction: column; gap: 10px; }
-.wm-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px 2px; }
-.wm-chips::-webkit-scrollbar { display: none; }
-.wm-chip { flex-shrink: 0; min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1.5px solid var(--line2); background: var(--card); color: var(--ink2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
-.wm-chip:active { background: var(--acc-soft); border-color: var(--acc); color: var(--sel-ink); }
-.wm-chip:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 1px; }
 .wm-view { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 62dvh; border-radius: 14px; overflow: hidden; background: var(--map-sea); touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
 .wm-view:active { cursor: grabbing; }
 .wm-svg { display: block; width: 100%; height: 100%; }
@@ -401,7 +395,24 @@ div.sh-main { cursor: default; }
 .wm-r.fine { stroke-width: var(--fsw, 0px); }
 .wm-r.lit { fill: color-mix(in srgb, var(--stamp) 55%, var(--map-land)); cursor: pointer; }
 .wm-r.lit2 { fill: var(--stamp); }
-.wm-r.sel { stroke: var(--ink); stroke-width: 1.6px; }
+.wm-r.lit.hov { fill: color-mix(in srgb, var(--stamp) 78%, var(--map-land)); }
+.wm-r.lit2.hov { fill: color-mix(in srgb, var(--stamp) 82%, #fff); }
+/* 選取的地區：顏色更深，外面一圈淺色描邊 */
+.wm-r.sel, .wm-r.sel.hov { fill: color-mix(in srgb, var(--stamp) 82%, #3a1408); stroke: var(--card); stroke-width: 1.5px; }
+[data-theme="dark"] .wm-r.lit2.hov { fill: color-mix(in srgb, var(--stamp) 85%, #fff); }
+[data-theme="dark"] .wm-r.sel, [data-theme="dark"] .wm-r.sel.hov { fill: color-mix(in srgb, var(--stamp) 80%, #fff); stroke: var(--map-sea); }
+.wm-r { transition: fill .15s; }
+.wm-tip { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; border-radius: 10px; background: var(--ink); color: var(--card); font-size: 13px; line-height: 1.35; white-space: nowrap; box-shadow: 0 4px 12px rgba(36,50,74,.2); }
+.wm-tip[hidden] { display: none; }
+.wm-tip span { font-size: 11.5px; opacity: .8; }
+/* 目前位置 */
+.wm-me { pointer-events: none; }
+.wm-me-halo { fill: rgba(59,130,246,.18); stroke: rgba(59,130,246,.35); stroke-width: 1px; animation: wm-ping 2.4s ease-out infinite; transform-origin: 0 0; }
+.wm-me-dot { fill: #3B82F6; stroke: #fff; stroke-width: 2.5px; }
+@keyframes wm-ping { 0% { transform: scale(.6); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .wm-me-halo { animation: none; } }
+.wm-loc.busy svg { animation: wm-spin 1s linear infinite; }
+@keyframes wm-spin { to { transform: rotate(360deg); } }
 .wm-dot { fill: color-mix(in srgb, var(--stamp) 70%, var(--map-land)); stroke: var(--card); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .wm-dot.lit2 { fill: var(--stamp); }
 .wm-hit { fill: transparent; }

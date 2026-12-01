@@ -23,21 +23,31 @@ export const countryName = cc => { const r = MAP?.byId.get(cc); return r?.n || c
 
 // 上一次看的位置：資料更新重畫時不要跳回全世界
 let lastView = null;
+// 目前位置（只放在這次開著的 app 裡，不存、不上傳）
+let myPos = null;
+
+/* 經緯度 → 地圖座標：跟 world.json 產生時用的投影一樣（Natural Earth、中心經度 150°）
+   K、TX、TY 是產生地圖時算出來的比例和位移，重新產生 world.json 的話要一起更新 */
+const PROJ = { lon0: 150, k: 189.82429679035957, tx: 495.86584459712054, ty: 261.62892753904254 };
+function project(lon, lat) {
+  const r = Math.PI / 180, x0 = (((lon - PROJ.lon0 + 540) % 360) - 180) * r, y0 = lat * r;
+  const p2 = y0 * y0, p4 = p2 * p2;
+  const x = x0 * (0.8707 - 0.131979 * p2 + p4 * (-0.013791 + p4 * (0.003971 * p2 - 0.001529 * p4)));
+  const y = y0 * (1.007226 + p2 * (0.015085 + p4 * (-0.044475 + 0.028874 * p2 - 0.005916 * p4)));
+  return [PROJ.tx + PROJ.k * x, PROJ.ty - PROJ.k * y];
+}
 
 /* 把地圖放進 host
    lit：Map(地區代碼 → 去過幾趟)
-   chips：[{ cc, label }] 快速跳到某個國家
    onRegion(id)：點到點亮的地區
    label(id)：灰色地區提示用的名稱 */
-export function mountWorldMap(host, { lit, chips = [], onRegion, label }) {
+export function mountWorldMap(host, { lit, onRegion, label }) {
   const M = MAP;
   host.innerHTML = `<div class="wm">
-    ${chips.length ? `<div class="wm-chips" role="toolbar" aria-label="跳到">
-      <button type="button" class="wm-chip" data-fly="world">全世界</button>
-      ${chips.map(c => `<button type="button" class="wm-chip" data-fly="${esc(c.cc)}">${esc(c.label)}</button>`).join('')}</div>` : ''}
     <div class="wm-view" role="application" aria-label="世界地圖，可以兩指縮放、拖曳，點一下看去過的旅程">
       <svg class="wm-svg" aria-hidden="true"><g class="wm-g"></g></svg>
-      <div class="wm-zoom"><button type="button" class="iconbtn" data-z="2" aria-label="放大">${ic.plus}</button><button type="button" class="iconbtn" data-z="0.5" aria-label="縮小"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg></button></div>
+      <div class="wm-tip" hidden></div>
+      <div class="wm-zoom"><button type="button" class="iconbtn wm-loc" aria-label="我現在在哪裡"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg></button><button type="button" class="iconbtn" data-z="2" aria-label="放大">${ic.plus}</button><button type="button" class="iconbtn" data-z="0.5" aria-label="縮小"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg></button></div>
     </div>
     <p class="wm-src tiny faint">${esc(M.src)}</p>
   </div>`;
@@ -63,7 +73,13 @@ export function mountWorldMap(host, { lit, chips = [], onRegion, label }) {
     if (s.n) { s.dot = mk('wm-dot' + (s.n > 1 ? ' lit2' : '')); dots.appendChild(s.dot); }
     if (s.size < 3) { s.hit = mk('wm-hit'); hits.appendChild(s.hit); }
   });
-  g.append(dots, hits);
+  // 目前位置：藍色圓點＋外圈（大小固定，不跟著放大）
+  const me = document.createElementNS(SVGNS, 'g');
+  me.setAttribute('class', 'wm-me');
+  me.innerHTML = '<circle class="wm-me-halo" r="13"/><circle class="wm-me-dot" r="6"/>';
+  me.style.display = 'none';
+  g.append(dots, hits, me);
+  const tip = $('.wm-tip', host), locBtn = $('.wm-loc', host);
 
   // ── 視角：k＝放大倍率（地圖單位→畫面 px），tx、ty＝平移 ──
   let cw = 0, ch = 0, k0 = 1, k = 1, tx = 0, ty = 0, anim = 0;
@@ -85,6 +101,7 @@ export function mountWorldMap(host, { lit, chips = [], onRegion, label }) {
       if (s.dot) { s.dot.setAttribute('r', (3.2 / k).toFixed(5)); s.dot.style.display = px < 9 ? '' : 'none'; }
       if (s.hit) { s.hit.setAttribute('r', (13 / k).toFixed(5)); s.hit.style.display = z >= 6 && px < 22 ? '' : 'none'; }
     });
+    if (myPos) { const [x, y] = project(myPos.lon, myPos.lat); me.style.display = ''; me.setAttribute('transform', `translate(${x},${y}) scale(${(1 / k).toFixed(5)})`); }
     lastView = { z, cx: (cw / 2 - tx) / k, cy: (ch / 2 - ty) / k };
   };
   const zoomAt = (f, px, py) => { const nk = Math.min(kMax(), Math.max(k0, k * f)); tx = px - (px - tx) * nk / k; ty = py - (py - ty) * nk / k; k = nk; };
@@ -138,8 +155,25 @@ export function mountWorldMap(host, { lit, chips = [], onRegion, label }) {
     tap = pts.size === 1 ? { id: e.target.closest?.('[data-id]')?.dataset.id || null, at: local(e), t: Date.now() } : null;
     snap();
   });
+  // 滑鼠移到去過的地區：顏色變亮，旁邊顯示名稱和去過幾次
+  let hov = null;
+  const hover = id => {
+    if (hov === id) return;
+    hov && g.querySelector(`path[data-id="${hov}"]`)?.classList.remove('hov');
+    hov = id;
+    if (!id) { tip.hidden = true; return; }
+    g.querySelector(`path[data-id="${id}"]`)?.classList.add('hov');
+    tip.innerHTML = `<b>${esc(label ? label(id) : (M.byId.get(id)?.n || id))}</b><span>去過 ${lit.get(id)} 次</span>`;
+    tip.hidden = false;
+  };
   view.addEventListener('pointermove', e => {
+    if (e.pointerType === 'mouse' && !pts.size) {
+      const id = e.target.closest?.('[data-id]')?.dataset.id;
+      hover(id && lit.get(id) ? id : null);
+      if (hov) { const [x, y] = local(e); tip.style.transform = `translate(${Math.min(x + 14, cw - tip.offsetWidth - 6)}px,${Math.max(6, y - tip.offsetHeight - 10)}px)`; }
+    }
     if (!pts.has(e.pointerId)) return;
+    if (hov) hover(null);
     pts.set(e.pointerId, local(e));
     const ps = [...pts.values()];
     if (tap && Math.hypot(ps[0][0] - tap.at[0], ps[0][1] - tap.at[1]) > 6) tap = null;
@@ -161,10 +195,29 @@ export function mountWorldMap(host, { lit, chips = [], onRegion, label }) {
   };
   view.addEventListener('pointerup', up);
   view.addEventListener('pointercancel', up);
+  view.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hover(null); });
   view.addEventListener('wheel', e => { e.preventDefault(); cancelAnimationFrame(anim); const [x, y] = local(e); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), x, y); apply(); }, { passive: false });
   view.addEventListener('dblclick', e => { if (e.target.closest('.wm-zoom')) return; const [x, y] = local(e); const cx = (x - tx) / k, cy = (y - ty) / k; animateTo(Math.min(kMax() / k0, k / k0 * 2.5), cx, cy, 320); });
   host.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', () => animateTo(Math.min(kMax() / k0, Math.max(1, k / k0 * +b.dataset.z)), (cw / 2 - tx) / k, (ch / 2 - ty) / k, 280)));
-  host.querySelectorAll('[data-fly]').forEach(b => b.addEventListener('click', () => flyTo(b.dataset.fly)));
+  // 定位：按了才問瀏覽器要位置；之前已經允許過的話，一打開就把點放上去（不移動地圖）
+  const showMe = (pos, fly) => {
+    myPos = { lon: pos.coords.longitude, lat: pos.coords.latitude };
+    apply();
+    if (fly) { const [x, y] = project(myPos.lon, myPos.lat); animateTo(Math.max(k / k0, 70), x, y); }
+  };
+  locBtn.addEventListener('click', () => {
+    if (!navigator.geolocation) { toast('這台裝置沒辦法定位'); return; }
+    const had = !!myPos; // 已經知道位置：先飛過去，再更新一次位置
+    if (had) { const [x, y] = project(myPos.lon, myPos.lat); animateTo(Math.max(k / k0, 70), x, y); }
+    locBtn.classList.add('busy');
+    navigator.geolocation.getCurrentPosition(p => { locBtn.classList.remove('busy'); if (host.isConnected) showMe(p, !had); },
+      err => { locBtn.classList.remove('busy'); toast(err.code === 1 ? '請在瀏覽器允許使用位置' : '暫時找不到位置，等一下再試試'); },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+  });
+  if (myPos) apply();
+  else navigator.permissions?.query({ name: 'geolocation' }).then(st => {
+    if (st.state === 'granted') navigator.geolocation.getCurrentPosition(p => host.isConnected && showMe(p, false), () => {}, { maximumAge: 300000, timeout: 10000 });
+  }).catch(() => {});
 
   let sel = null;
   const select = id => { sel?.classList.remove('sel'); sel = id ? g.querySelector(`path[data-id="${id}"]`) : null; if (sel) { sel.classList.add('sel'); g.insertBefore(sel, dots); } };
