@@ -305,6 +305,10 @@ div.sh-main { cursor: default; }
 .brk { overflow-wrap: anywhere; min-width: 0; }
 .title { overflow-wrap: anywhere; }
 .stamps { display: flex; gap: min(14px, max(2px, calc((100% - 240px) / 3))); align-items: center; flex-wrap: nowrap; padding-top: 4px; } /* 最多 4 格，小手機也不換行 */
+.stamps-link { text-decoration: none; color: inherit; position: relative; border-radius: 16px; margin: -4px -6px -6px; padding: 8px 26px 6px 6px; }
+.stamps-link:active { background: var(--sunk); }
+.stamps-link:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 0; }
+.stamps-go { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); display: flex; color: var(--ink3); }
 .stamp-empty { width: 60px; height: 60px; flex-shrink: 0; border-radius: 50%; border: 1.5px dashed var(--line2); display: flex; align-items: center; justify-content: center; }
 .stamp-empty.more { flex-direction: column; gap: 0; border-color: var(--stamp); color: var(--stamp); line-height: 1.1; }
 .stamp-empty.more b { font-size: 17px; }
@@ -353,7 +357,8 @@ div.sh-main { cursor: default; }
   .fp-c-head:hover .fp-chev { color: var(--ink); }
   .fp-r-trips a:hover { background: var(--acc-soft); }
   .fp-r-trips a:hover > svg { color: var(--ink); }
-  .stamp-cell:hover { background: var(--sunk); }
+  .stamp-cell:hover, .fp-li:hover, .stamps-link:hover { background: var(--sunk); }
+  .fp-li:hover .trip-go, .stamps-link:hover .stamps-go { color: var(--ink); }
   .done-link:hover, .card.trip:hover { border-color: var(--acc); }
 }
 .invite-more { align-self: center; background: none; border: 0; padding: 8px; font: inherit; font-size: 13px; color: var(--ink2); text-decoration: underline; cursor: pointer; }
@@ -367,6 +372,17 @@ div.sh-main { cursor: default; }
 .stamp-pile { position: relative; flex-shrink: 0; }
 .stamp-n { position: absolute; right: -4px; bottom: -2px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: var(--stamp); color: var(--card); font-size: 12px; font-weight: 800; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--card); }
 .stamp-cell b { width: 100%; }
+.stamp-pile.sm .stamp-n { min-width: 17px; height: 17px; border-radius: 9px; padding: 0 4px; font-size: 10px; right: -5px; bottom: -3px; }
+/* 足跡的旅程列表：比首頁卡片精簡，一列一趟 */
+.fp-list { display: flex; flex-direction: column; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow); overflow: hidden; }
+.fp-li { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 10px 10px 14px; text-decoration: none; color: var(--ink); }
+.fp-li + .fp-li { border-top: 1px solid var(--line); }
+.fp-li:active { background: var(--sunk); }
+.fp-li:focus-visible { outline: 2.5px solid var(--acc); outline-offset: -3px; }
+.fp-li-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fp-li-txt b { font-size: 15.5px; }
+.fp-li .chip { flex-shrink: 0; }
+.fp-li .trip-go svg { width: 16px; height: 16px; }
 .stamp-cell:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 2px; }
 .btn.danger-pri { background: var(--danger); color: var(--bg); }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

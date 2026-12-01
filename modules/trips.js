@@ -91,9 +91,9 @@ function tripPlaces(t) {
   return (t.places || []).filter(p => { const k = (p.country || '') + '/' + (p.countryName || '') + '/' + (p.city || '').trim(); return seen.has(k) ? false : (seen.add(k), true); });
 }
 // 單獨一枚的地方（旅程卡片、旅程頁、邀請頁）放第一個地區，還有其他地區就在角落標「+N」
-function stampPile(t, size, rot) {
+function stampPile(t, size, rot, sm = false) {
   const n = tripPlaces(t).length;
-  return n > 1 ? `<div class="stamp-pile">${stampHTML(t, size, rot)}<span class="stamp-n num" aria-label="共 ${n} 個地區">+${n - 1}</span></div>` : stampHTML(t, size, rot);
+  return n > 1 ? `<div class="stamp-pile${sm ? ' sm' : ''}">${stampHTML(t, size, rot)}<span class="stamp-n num" aria-label="共 ${n} 個地區">+${n - 1}</span></div>` : stampHTML(t, size, rot);
 }
 function stampHTML(t, size = 72, rot = -9, place = null) {
   const p = place || (t.places || [])[0] || {};
@@ -165,7 +165,7 @@ function fpData(S, fp) {
   });
   return { countries: [...countries.values()], regions: [...regions.values()], people: [...people.values()].sort((a, b) => b.trips.length - a.trips.length || byStart(a.trips[0], b.trips[0])) };
 }
-// 三個分頁：國家（國家＋地區的展開卡片）、趟旅程（集章冊）、位旅伴
+// 三個分頁：國家（國家＋地區的展開卡片）、趟旅程（旅程列表）、位旅伴
 const FP_TABS = [['country', '國家', 'country'], ['trip', '趟旅程', 'trip'], ['buddy', '位旅伴', 'buddy']];
 function fpStats(d, fp, on = null) {
   const n = { country: d.countries.length, trip: fp.length, buddy: d.people.length };
@@ -195,7 +195,8 @@ export function renderHome(ctx) {
       <section class="card fp-card">
         <h2 class="title" style="font-size:17px">我的足跡</h2>
         ${fpStats(fpData(S, fp), fp)}
-        <div class="stamps">${head}${shown.map(([t, p]) => stampHTML(t, 60, 0, p)).join('')}${tail}</div>
+        ${all.length ? `<a class="stamps stamps-link" href="#/stamps" aria-label="打開郵戳收集冊，共 ${all.length} 枚郵戳">${head}${shown.map(([t, p]) => stampHTML(t, 60, 0, p)).join('')}${tail}<span class="stamps-go" aria-hidden="true">${ic.chev}</span></a>`
+          : `<div class="stamps">${tail}</div>`}
       </section>
       ${core ? `<a class="btn pri full" href="#/new">${ic.plus}開新旅程</a>` : ''}
       <button type="button" class="btn full" id="joinByCode">🎟️ 用邀請碼加入旅程</button>
@@ -253,7 +254,39 @@ export function renderDone(ctx) {
   ctx.bindTop();
 }
 
-/* ───────── 我的足跡：上面四個數字可以切換明細（國家、地區、集章冊、旅伴） ───────── */
+// 依出發年份分組（輸入已照時間排好）
+function byYear(ts) {
+  const years = [];
+  ts.forEach(t => { const y = t.start.slice(0, 4); let g = years.find(x => x[0] === y); if (!g) years.push(g = [y, []]); g[1].push(t); });
+  return years;
+}
+
+/* ───────── 郵戳收集冊：從首頁「我的足跡」的郵戳點進來 ─────────
+   一個地區一枚，全部一樣大、排成整齊的格子；照時間由早到晚，依年份分開；點郵戳到那趟旅程 */
+export function renderStamps(ctx) {
+  const { S } = ctx;
+  if (location.hash.replace(/^#\/?/, '') !== 'stamps') return;
+  const fp = footprints(S);
+  const all = fp.flatMap(t => tripPlaces(t).map(p => [t, p]));
+  const years = [];
+  all.forEach(([t, p]) => { const y = t.start.slice(0, 4); let g = years.find(x => x[0] === y); if (!g) years.push(g = [y, []]); g[1].push([t, p]); });
+  $('#main').innerHTML = `<div class="wrap">${ctx.topBar(`<a class="iconbtn" href="#/" aria-label="回首頁" style="margin-left:-10px">${ic.back}</a>`)}
+    <div><h1 class="title" style="font-size:25px">郵戳收集冊</h1>
+      ${all.length ? `<p class="small muted" style="margin:4px 0 0">已經蒐集 <b class="num">${all.length}</b> 枚郵戳，去一個地區蓋一枚。</p>` : ''}</div>
+    ${!S.trips ? '<div class="spinner" style="margin:24px auto" role="status" aria-label="載入中"></div>'
+      : !all.length ? '<section class="card empty"><p class="small muted" style="margin:0">還沒有郵戳。出發旅行後，這裡會蓋上第一枚郵票！</p></section>'
+      : years.map(([y, ps]) => `<section class="sec">
+          <h2 class="sec-h"><span class="num">${esc(y)}</span>・${ps.length} 枚</h2>
+          <div class="stamp-book">${ps.map(([t, p]) => `<a class="stamp-cell" href="#/trip/${esc(t.id)}" aria-label="${esc((p.city || placeCountry(p)) + '，' + t.name)}">
+            ${stampHTML(t, 76, 0, p)}
+            <b class="small ellip">${esc(t.name)}</b>
+            ${tripStatus(t) === 'now' ? `<span class="chip">${STATUS_LABEL.now}</span>` : `<span class="tiny faint num">${fmtRange(t.start, t.end)}</span>`}
+          </a>`).join('')}</div></section>`).join('')}
+  </div>`;
+  ctx.bindTop();
+}
+
+/* ───────── 我的足跡：上面三個數字可以切換明細（國家、旅程列表、旅伴） ───────── */
 // 國旗：用國家代碼組成國旗 emoji；「其他國家」用地球
 // 有些電腦（例如 Windows）沒有國旗 emoji，會變成兩個字母：偵測到的話改成置中的國家代碼文字
 let flagOk = null;
@@ -288,16 +321,14 @@ export function renderFootprints(ctx, tab) {
   if (!S.trips) body = '<div class="spinner" style="margin:24px auto" role="status" aria-label="載入中"></div>';
   else if (!fp.length) body = '<section class="card empty"><p class="small muted" style="margin:0">還沒有足跡。出發旅行後，這裡會蓋上第一枚郵票！</p></section>';
   else if (tab === 'trip') {
-    const years = [];
-    fp.forEach(t => { const y = t.start.slice(0, 4); let g = years.find(x => x[0] === y); if (!g) years.push(g = [y, []]); g[1].push(t); });
-    body = years.map(([y, ts]) => `<section class="sec">
+    // 旅程列表：比首頁的卡片精簡，一列一趟（小郵戳＋名稱＋日期），照年份分開、由早到晚
+    body = byYear(fp).map(([y, ts]) => `<section class="sec">
         <h2 class="sec-h"><span class="num">${esc(y)}</span>・${ts.length} 趟</h2>
-        <div class="stamp-book">${ts.map(t => { const ps = tripPlaces(t); return `<a class="stamp-cell${ps.length > 1 ? ' multi' : ''}" href="#/trip/${esc(t.id)}">
-            ${ps.length > 1 ? `<div class="stamp-row">${ps.map(p => stampHTML(t, 68, 0, p)).join('')}</div>` : stampHTML(t, 76, 0)}
-            <b class="small ellip">${esc(t.name)}</b>
-            <span class="tiny faint num">${fmtRange(t.start, t.end)}</span>
+        <div class="fp-list">${ts.map(t => `<a class="fp-li" href="#/trip/${esc(t.id)}">
+            ${stampPile(t, 44, 0, true)}
+            <span class="fp-li-txt"><b class="ellip">${esc(t.name)}</b><span class="tiny faint num">${fmtRange(t.start, t.end)} · ${dayCount(t.start, t.end)} 天</span></span>
             ${tripStatus(t) === 'now' ? `<span class="chip">${STATUS_LABEL.now}</span>` : ''}
-          </a>`; }).join('')}</div></section>`).join('');
+            <span class="trip-go" aria-hidden="true">${ic.chev}</span></a>`).join('')}</div></section>`).join('');
   } else if (tab === 'country') {
     // 國家、地區都照第一次去的時間由早到晚（fpData 本來就照時間收集）
     body = d.countries.map(c => {
