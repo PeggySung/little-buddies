@@ -85,8 +85,18 @@ function fitLabel(label, fallback) {
   if (fallback && fallback !== label) return fitLabel(fallback, '');
   return { text: label, fs: 0.115, two: true, clip: true };
 }
-function stampHTML(t, size = 72, rot = -9) {
-  const p = (t.places || [])[0] || {};
+// 一趟旅程去了幾個地區就蒐集幾枚郵戳（同一個地區重複只算一枚）
+function tripPlaces(t) {
+  const seen = new Set();
+  return (t.places || []).filter(p => { const k = (p.country || '') + '/' + (p.countryName || '') + '/' + (p.city || '').trim(); return seen.has(k) ? false : (seen.add(k), true); });
+}
+// 單獨一枚的地方（旅程卡片、旅程頁、邀請頁）放第一個地區，還有其他地區就在角落標「+N」
+function stampPile(t, size, rot) {
+  const n = tripPlaces(t).length;
+  return n > 1 ? `<div class="stamp-pile">${stampHTML(t, size, rot)}<span class="stamp-n num" aria-label="共 ${n} 個地區">+${n - 1}</span></div>` : stampHTML(t, size, rot);
+}
+function stampHTML(t, size = 72, rot = -9, place = null) {
+  const p = place || (t.places || [])[0] || {};
   const c = countryBy(p.country);
   const en = (c ? c.en : (p.countryName || '')).toUpperCase().slice(0, 22);
   const cname = (c ? c.name : p.countryName) || '';
@@ -117,7 +127,7 @@ function tripCard(t, uid) {
         <div class="small muted brk">${esc(placesText(t.places))}</div>
         <div class="num small muted" style="font-weight:700">${fmtRange(t.start, t.end)} · ${dayCount(t.start, t.end)} 天</div>
       </div>
-      ${stampHTML(t, 56, -8)}
+      ${stampPile(t, 56, -8)}
     </div>
     <div class="trip-foot">
       ${avatarsRow(t)}
@@ -174,18 +184,18 @@ export function renderHome(ctx) {
     const doneN = mine ? mine.filter(t => tripStatus(t) === 'done').length : 0;
     const active = groups.reduce((n, [, ts]) => n + ts.length, 0);
     const fp = footprints(S);
-    // 郵票最多放 4 格，照時間由早到晚：3 枚以內＋「下一站」；超過就放「+N 更早」＋最近 3 枚
-    const shown = fp.length > 4 ? fp.slice(-3) : fp;
-    // 時間軸：更早的收成「+N 更早」放最前面；還有空格就在最後放「下一站」
-    const head = fp.length > 4 ? `<div class="stamp-empty more"><b class="num">+${fp.length - 3}</b><span class="tiny">更早</span></div>` : '';
-    const tail = fp.length < 4 ? '<div class="stamp-empty small faint">下一站</div>' : '';
+    // 郵戳一個地區一枚，照時間由早到晚；最多放 4 格：3 枚以內＋「下一站」；超過就放「+N 更早」＋最近 3 枚
+    const all = fp.flatMap(t => tripPlaces(t).map(p => [t, p]));
+    const shown = all.length > 4 ? all.slice(-3) : all;
+    const head = all.length > 4 ? `<div class="stamp-empty more"><b class="num">+${all.length - 3}</b><span class="tiny">更早</span></div>` : '';
+    const tail = all.length < 4 ? '<div class="stamp-empty small faint">下一站</div>' : '';
     $('#main').innerHTML = `<div class="wrap">${ctx.topBar(ctx.brand)}
       <div><div class="small muted">嗨，${esc(S.profile.nickname)}</div>
         <h1 class="title" style="font-size:25px;line-height:1.35">下一趟想去哪裡粗企玩？</h1></div>
       <section class="card fp-card">
         <h2 class="title" style="font-size:17px">我的足跡</h2>
         ${fpStats(fpData(S, fp), fp)}
-        <div class="stamps">${head}${shown.map(t => stampHTML(t, 60, 0)).join('')}${tail}</div>
+        <div class="stamps">${head}${shown.map(([t, p]) => stampHTML(t, 60, 0, p)).join('')}${tail}</div>
       </section>
       ${core ? `<a class="btn pri full" href="#/new">${ic.plus}開新旅程</a>` : ''}
       <button type="button" class="btn full" id="joinByCode">🎟️ 用邀請碼加入旅程</button>
@@ -282,12 +292,12 @@ export function renderFootprints(ctx, tab) {
     fp.forEach(t => { const y = t.start.slice(0, 4); let g = years.find(x => x[0] === y); if (!g) years.push(g = [y, []]); g[1].push(t); });
     body = years.map(([y, ts]) => `<section class="sec">
         <h2 class="sec-h"><span class="num">${esc(y)}</span>・${ts.length} 趟</h2>
-        <div class="stamp-book">${ts.map((t, i) => `<a class="stamp-cell" href="#/trip/${esc(t.id)}">
-            ${stampHTML(t, 76, 0)}
+        <div class="stamp-book">${ts.map(t => { const ps = tripPlaces(t); return `<a class="stamp-cell${ps.length > 1 ? ' multi' : ''}" href="#/trip/${esc(t.id)}">
+            ${ps.length > 1 ? `<div class="stamp-row">${ps.map(p => stampHTML(t, 68, 0, p)).join('')}</div>` : stampHTML(t, 76, 0)}
             <b class="small ellip">${esc(t.name)}</b>
             <span class="tiny faint num">${fmtRange(t.start, t.end)}</span>
             ${tripStatus(t) === 'now' ? `<span class="chip">${STATUS_LABEL.now}</span>` : ''}
-          </a>`).join('')}</div></section>`).join('');
+          </a>`; }).join('')}</div></section>`).join('');
   } else if (tab === 'country') {
     // 國家、地區都照第一次去的時間由早到晚（fpData 本來就照時間收集）
     body = d.countries.map(c => {
@@ -470,7 +480,7 @@ export function renderTrip(ctx, id) {
           <div class="small muted brk">${esc(placesText(t.places))}</div>
           <div class="row" style="gap:8px"><span class="num small" style="font-weight:700">${fmtRange(t.start, t.end)} · ${dayCount(t.start, t.end)} 天</span><span class="chip">${STATUS_LABEL[st]}</span></div>
         </div>
-        ${stampHTML(t, 72, -9)}
+        ${stampPile(t, 72, -9)}
       </div>
       <section class="card" style="gap:4px">
         <div class="list-row"><span class="k">當地幣別</span><span><b class="num">${esc(t.currency)}</b> ${esc(CUR_NAME[t.currency] || '')}</span></div>
@@ -715,7 +725,7 @@ export async function renderJoin(ctx, code) {
   if ((inv.expiresAt?.toMillis?.() || 0) < Date.now()) return fail('這組邀請碼已經過期了，請跟邀請你的人要新的連結。');
   const fake = { name: inv.tripName, places: inv.places, start: inv.start, end: inv.end };
   shell(`<div style="display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;padding-top:12px">
-      ${stampHTML(fake, 96, -8)}
+      ${stampPile(fake, 96, -8)}
       <div class="small muted">${esc(inv.ownerName)} 邀請你加入</div>
       <h1 class="title" style="font-size:25px;line-height:1.35">${esc(inv.tripName)}</h1>
       <div class="small muted brk">${esc(placesText(inv.places))}</div>

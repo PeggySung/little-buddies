@@ -361,6 +361,11 @@ div.sh-main { cursor: default; }
 .stamp-book { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 18px 10px; }
 .stamp-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; text-decoration: none; color: var(--ink); min-width: 0; padding: 6px 2px; border-radius: 14px; }
 .stamp-cell .stamp { margin-bottom: 4px; }
+.stamp-cell.multi { grid-column: 1 / -1; } /* 去了好幾個地區的那趟：佔一整排，郵戳排在一起 */
+.stamp-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 4px; }
+.stamp-row .stamp { margin-bottom: 0; }
+.stamp-pile { position: relative; flex-shrink: 0; }
+.stamp-n { position: absolute; right: -4px; bottom: -2px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: var(--stamp); color: var(--card); font-size: 12px; font-weight: 800; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--card); }
 .stamp-cell b { width: 100%; }
 .stamp-cell:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 2px; }
 .btn.danger-pri { background: var(--danger); color: var(--bg); }
