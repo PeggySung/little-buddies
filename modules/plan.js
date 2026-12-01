@@ -34,6 +34,9 @@ const KIND_SVG = {
   bus: '<path d="M3 16.2V7.2A2.2 2.2 0 0 1 5.2 5h12.3a2.5 2.5 0 0 1 2.4 1.8l1.1 3.7v5.7z"/><path d="M3 11h18M11.5 5v6"/><circle cx="6.4" cy="18.1" r="1.9"/><circle cx="17.6" cy="18.1" r="1.9"/>',
   flight: '<g transform="rotate(-40 12 12)"><path d="M15.5 10.2h4a1.9 1.9 0 0 1 0 3.8h-4l-3.8 6.8H9l2-6.8H7.2l-2 2H2.6l1.6-3.9-1.6-3.9h2.6l2 2H11L9 3.4h2.7z"/></g>'
 };
+// 足跡地圖的地點圖示用
+export const kindSvg = k => KIND_SVG[k] || KIND_SVG.spot;
+export const kindLabel = k => KINDS[k]?.label || KINDS.spot.label;
 export const kindIcon = (k, go, cls = '') => `<span class="kind ${cls} ${go ? 'go' : ''}" aria-hidden="true"><svg class="ksvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${KIND_SVG[k] || KIND_SVG.spot}</svg></span>`;
 const kindImg = (x, cls = '') => { const k = kindOf(x); return kindIcon(k, isGo(k), cls); };
 const durLabel = k => `${isGo(k) ? '車程時間' : '停留時間'}（分鐘，選填）`;
@@ -91,6 +94,12 @@ export function enterPlan(t) {
   if (keepDay) { keepDay = false; return; }
   const today = todayIn(t.tz), d = tripDays(t).find(x => x.date === today)?.d;
   if (d) localSet('day:' + t.id, String(d));
+}
+// 從別的地方（例如足跡地圖的地點）直接打開某趟旅程的某一天
+export function openPlanDay(t, day) {
+  localSet('day:' + t.id, String(day));
+  keepDay = true;
+  location.hash = `#/trip/${t.id}/plan`;
 }
 export function exitSort(tripId) {
   reorder = null; keepDay = true;

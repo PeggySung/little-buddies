@@ -405,6 +405,13 @@ div.sh-main { cursor: default; }
 .wm-tip { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; border-radius: 10px; background: var(--ink); color: var(--card); font-size: 13px; line-height: 1.35; white-space: nowrap; box-shadow: 0 4px 12px rgba(36,50,74,.2); }
 .wm-tip[hidden] { display: none; }
 .wm-tip span { font-size: 11.5px; opacity: .8; }
+/* 行程地點（放大才出現） */
+.wm-pin { cursor: pointer; color: var(--stamp); }
+.wm-pin circle { fill: var(--card); stroke: var(--stamp); stroke-width: 2px; }
+.wm-pin.cl circle { fill: var(--stamp); stroke: var(--card); }
+.wm-pin.cl text { fill: #fff; font-size: 12px; font-weight: 800; text-anchor: middle; font-family: inherit; }
+.wm-pin:hover circle { stroke-width: 3px; }
+[data-theme="dark"] .wm-pin.cl text { fill: var(--card); }
 /* 目前位置 */
 .wm-me { pointer-events: none; }
 .wm-me-halo { fill: rgba(59,130,246,.18); stroke: rgba(59,130,246,.35); stroke-width: 1px; animation: wm-ping 2.4s ease-out infinite; transform-origin: 0 0; }

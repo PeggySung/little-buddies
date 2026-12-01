@@ -4,7 +4,8 @@ import { doc, collection, query, where, onSnapshot, getDoc, getDocs, setDoc, upd
 import { $, $$, esc, ic, toast, copyText, localGet, localSet, tabFrom, tabSlide, navFrom, helpBtn, bindHelp } from './ui.js';
 import { avatarHTML } from './profile.js';
 import { adjustForPeers } from './color.js';
-import { renderPlan, watchItems, isBusy, exitSort, openSheet, closeSheet, enterPlan } from './plan.js';
+import { renderPlan, watchItems, isBusy, exitSort, openSheet, closeSheet, enterPlan, kindSvg, kindLabel, tripDays, openPlanDay } from './plan.js';
+import { hasGeo, needsGeo, lookup, tripCountries } from './geo.js';
 import { renderBook, watchBookings } from './book.js';
 import { renderChecklist, watchChecklist } from './checklist.js';
 import { renderMoney, watchMoney } from './money.js';
@@ -309,7 +310,8 @@ function drawWorld(ctx, fp, d) {
     if (!host.isConnected) return;
     const { v, miss } = fpVisits(fp);
     const lit = new Map([...v].map(([id, x]) => [id, x.trips.length]));
-    const wm = mountWorldMap(host, { lit, label: regionTitle, onRegion: id => regionSheet(ctx, id, v.get(id), () => wm.select(null)) });
+    const wm = mountWorldMap(host, { lit, label: regionTitle, onRegion: id => regionSheet(ctx, id, v.get(id), () => wm.select(null)), onPin: p => pinSheet(p) });
+    loadPins(ctx, fp, wm, host);
     const lead = `<p class="tiny faint wm-sum">已點亮 <b class="num">${v.size}</b> 個地區・<b class="num">${d.countries.length}</b> 個國家。去過越多次顏色越深。</p>`;
     const uid = ctx.S.user.uid;
     $('#wmMiss').innerHTML = lead + (miss.length ? `<section class="wm-miss">
@@ -323,6 +325,48 @@ function drawWorld(ctx, fp, d) {
     if (host.isConnected) host.innerHTML = '<p class="small muted" style="margin:24px 0;text-align:center">地圖載入失敗。連上網路後再重新整理一次。</p>';
   });
 }
+/* 行程地點：讀足跡裡每趟旅程的行程，有座標的（景點、美食、住宿、購物）畫在地圖上
+   還沒查過座標的（舊資料、存檔時沒網路），在背景一筆一筆補查，查到就存回行程，下次就不用再查 */
+let backfillLeft = 60; // 每次打開 app 最多補查幾筆（OpenStreetMap 的服務不能查太多）
+async function loadPins(ctx, fp, wm, host) {
+  const { S } = ctx;
+  const lists = await Promise.all(fp.map(t => getDocs(collection(S.db, 'trips', t.id, 'items'))
+    .then(q => q.docs.map(d => ({ id: d.id, ...d.data() })), () => [])));
+  if (!host.isConnected) return;
+  const all = [], todo = [];
+  fp.forEach((t, i) => lists[i].forEach(x => { if (hasGeo(x)) all.push(pinOf(t, x)); else if (needsGeo(x)) todo.push([t, x]); }));
+  wm.setPins(all);
+  for (const [t, x] of todo) {
+    if (!host.isConnected || backfillLeft <= 0 || !navigator.onLine) break;
+    backfillLeft--;
+    let g;
+    try { g = await lookup(x.map, tripCountries(t)); } catch { break; } // 連不上就下次再說
+    if (!g) continue;
+    updateDoc(doc(S.db, 'trips', t.id, 'items', x.id), { geo: g }).catch(e => console.warn('geo', e?.code || e));
+    if (typeof g.lat === 'number' && host.isConnected) { all.push(pinOf(t, { ...x, geo: g })); wm.setPins(all); }
+  }
+}
+function pinOf(t, x) {
+  const d = tripDays(t).find(y => y.d === x.day);
+  const k = KIND_OK.includes(x.kind) ? x.kind : 'spot';
+  return { lat: x.geo.lat, lng: x.geo.lng, svg: kindSvg(k), kind: k, title: x.title, place: x.geo.name || x.map,
+    sub: `${x.day ? `Day ${x.day}${d ? `（${+d.date.slice(5, 7)}/${+d.date.slice(8)}）` : ''}` : '備案'}・${t.name}`, t, day: x.day };
+}
+const KIND_OK = ['spot', 'food', 'stay', 'shop'];
+// 點地圖上的地點：名稱、類型、哪一天哪一趟，可以直接打開那天的行程或 Google Maps
+function pinSheet(p) {
+  openSheet(`${sheetHead(esc(p.title))}
+    <div class="row" style="gap:8px;margin-top:-8px;flex-wrap:wrap"><span class="badge">${esc(kindLabel(p.kind))}</span><span class="small muted">${esc(p.sub)}</span></div>
+    ${p.place ? `<p class="small muted" style="margin:0;display:flex;gap:6px;align-items:flex-start">${ic.pin}<span>${esc(p.place)}</span></p>` : ''}
+    <div class="sheet-acts" style="margin-top:4px">
+      <a class="btn" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}" target="_blank" rel="noopener">${ic.map || ''}Google Maps</a>
+      <button type="button" class="btn pri" id="pinGo">看那天的行程</button></div>`, s => {
+    const bg = s.parentNode;
+    bg.addEventListener('click', e => { if (e.target === bg) closeSheet(); });
+    $('#pinGo', s).addEventListener('click', () => { closeSheet(true); openPlanDay(p.t, p.day); });
+  });
+}
+
 // 點亮的地區：地區名稱、去過幾次、郵戳、旅程清單（點了到那趟旅程）
 function regionSheet(ctx, id, x, onClose) {
   if (!x) return;

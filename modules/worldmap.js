@@ -29,7 +29,7 @@ let myPos = null;
 /* 經緯度 → 地圖座標：跟 world.json 產生時用的投影一樣（Natural Earth、中心經度 150°）
    K、TX、TY 是產生地圖時算出來的比例和位移，重新產生 world.json 的話要一起更新 */
 const PROJ = { lon0: 150, k: 189.82429679035957, tx: 495.86584459712054, ty: 261.62892753904254 };
-function project(lon, lat) {
+export function project(lon, lat) {
   const r = Math.PI / 180, x0 = (((lon - PROJ.lon0 + 540) % 360) - 180) * r, y0 = lat * r;
   const p2 = y0 * y0, p4 = p2 * p2;
   const x = x0 * (0.8707 - 0.131979 * p2 + p4 * (-0.013791 + p4 * (0.003971 * p2 - 0.001529 * p4)));
@@ -40,8 +40,9 @@ function project(lon, lat) {
 /* 把地圖放進 host
    lit：Map(地區代碼 → 去過幾趟)
    onRegion(id)：點到點亮的地區
+   onPin(pin)：點到行程地點（地點用 setPins 放上去：[{ lat, lng, svg, title, sub }]）
    label(id)：灰色地區提示用的名稱 */
-export function mountWorldMap(host, { lit, onRegion, label }) {
+export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
   const M = MAP;
   host.innerHTML = `<div class="wm">
     <div class="wm-view" role="application" aria-label="世界地圖，可以兩指縮放、拖曳，點一下看去過的旅程">
@@ -78,7 +79,12 @@ export function mountWorldMap(host, { lit, onRegion, label }) {
   me.setAttribute('class', 'wm-me');
   me.innerHTML = '<circle class="wm-me-halo" r="13"/><circle class="wm-me-dot" r="6"/>';
   me.style.display = 'none';
-  g.append(dots, hits, me);
+  // 行程地點：放大到城市的程度才出現；太靠近的合成一個數字圈
+  const pinG = document.createElementNS(SVGNS, 'g');
+  pinG.setAttribute('class', 'wm-pins');
+  g.append(dots, hits, pinG, me);
+  let pins = [], groups = [], clusterK = 0;
+  const PIN_Z = 10, PIN_R = 24;
   const tip = $('.wm-tip', host), locBtn = $('.wm-loc', host);
 
   // ── 視角：k＝放大倍率（地圖單位→畫面 px），tx、ty＝平移 ──
@@ -101,8 +107,33 @@ export function mountWorldMap(host, { lit, onRegion, label }) {
       if (s.dot) { s.dot.setAttribute('r', (3.2 / k).toFixed(5)); s.dot.style.display = px < 9 ? '' : 'none'; }
       if (s.hit) { s.hit.setAttribute('r', (13 / k).toFixed(5)); s.hit.style.display = z >= 6 && px < 22 ? '' : 'none'; }
     });
+    // 地點：放大倍率差超過 20% 才重新分群，其他時候只調大小
+    pinG.style.display = z >= PIN_Z && pins.length ? '' : 'none';
+    if (z >= PIN_Z && pins.length) {
+      if (!clusterK || Math.abs(Math.log(k / clusterK)) > 0.18) cluster();
+      const sc = `scale(${(1 / k).toFixed(5)})`;
+      groups.forEach(gr => gr.el.setAttribute('transform', `translate(${gr.x},${gr.y}) ${sc}`));
+    }
     if (myPos) { const [x, y] = project(myPos.lon, myPos.lat); me.style.display = ''; me.setAttribute('transform', `translate(${x},${y}) scale(${(1 / k).toFixed(5)})`); }
     lastView = { z, cx: (cw / 2 - tx) / k, cy: (ch / 2 - ty) / k };
+  };
+  function cluster() {
+    clusterK = k;
+    const r = PIN_R / k, left = pins.map((p, i) => i);
+    groups = [];
+    while (left.length) {
+      const i = left.shift(), a = pins[i], mem = [i];
+      for (let j = left.length - 1; j >= 0; j--) { const b = pins[left[j]]; if (Math.abs(a.x - b.x) < r && Math.abs(a.y - b.y) < r) mem.push(left.splice(j, 1)[0]); }
+      groups.push({ mem, x: mem.reduce((s, m) => s + pins[m].x, 0) / mem.length, y: mem.reduce((s, m) => s + pins[m].y, 0) / mem.length });
+    }
+    pinG.innerHTML = groups.map((gr, gi) => gr.mem.length > 1
+      ? `<g class="wm-pin cl" data-cl="${gi}"><circle r="13"/><text dy="4.5">${gr.mem.length}</text></g>`
+      : `<g class="wm-pin" data-pin="${gr.mem[0]}"><circle r="13"/><svg x="-8.5" y="-8.5" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${pins[gr.mem[0]].svg}</svg></g>`).join('');
+    [...pinG.children].forEach((el, gi) => { groups[gi].el = el; });
+  }
+  const setPins = list => {
+    pins = list.map(p => { const [x, y] = project(p.lng, p.lat); return { ...p, x, y }; });
+    clusterK = 0; apply();
   };
   const zoomAt = (f, px, py) => { const nk = Math.min(kMax(), Math.max(k0, k * f)); tx = px - (px - tx) * nk / k; ty = py - (py - ty) * nk / k; k = nk; };
   const center = (z, cx, cy) => { k = k0 * z; tx = cw / 2 - cx * k; ty = ch / 2 - cy * k; };
@@ -152,7 +183,7 @@ export function mountWorldMap(host, { lit, onRegion, label }) {
     cancelAnimationFrame(anim);
     view.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, local(e));
-    tap = pts.size === 1 ? { id: e.target.closest?.('[data-id]')?.dataset.id || null, at: local(e), t: Date.now() } : null;
+    tap = pts.size === 1 ? { el: e.target.closest?.('[data-pin],[data-cl],[data-id]') || null, at: local(e), t: Date.now() } : null;
     snap();
   });
   // 滑鼠移到去過的地區：顏色變亮，旁邊顯示名稱和去過幾次
@@ -162,14 +193,17 @@ export function mountWorldMap(host, { lit, onRegion, label }) {
     hov && g.querySelector(`path[data-id="${hov}"]`)?.classList.remove('hov');
     hov = id;
     if (!id) { tip.hidden = true; return; }
+    if (id.startsWith('pin:')) { const p = pins[+id.slice(4)]; tip.innerHTML = `<b>${esc(p.title)}</b><span>${esc(p.sub || '')}</span>`; tip.hidden = false; return; }
+    if (id.startsWith('cl:')) { tip.innerHTML = `<b>${groups[+id.slice(3)].mem.length} 個地點</b><span>點一下放大</span>`; tip.hidden = false; return; }
     g.querySelector(`path[data-id="${id}"]`)?.classList.add('hov');
     tip.innerHTML = `<b>${esc(label ? label(id) : (M.byId.get(id)?.n || id))}</b><span>去過 ${lit.get(id)} 次</span>`;
     tip.hidden = false;
   };
   view.addEventListener('pointermove', e => {
     if (e.pointerType === 'mouse' && !pts.size) {
-      const id = e.target.closest?.('[data-id]')?.dataset.id;
-      hover(id && lit.get(id) ? id : null);
+      const el = e.target.closest?.('[data-pin],[data-cl],[data-id]');
+      const id = !el ? null : el.dataset.pin != null ? 'pin:' + el.dataset.pin : el.dataset.cl != null ? 'cl:' + el.dataset.cl : el.dataset.id;
+      hover(id && (id.includes(':') || lit.get(id)) ? id : null);
       if (hov) { const [x, y] = local(e); tip.style.transform = `translate(${Math.min(x + 14, cw - tip.offsetWidth - 6)}px,${Math.max(6, y - tip.offsetHeight - 10)}px)`; }
     }
     if (!pts.has(e.pointerId)) return;
@@ -190,7 +224,7 @@ export function mountWorldMap(host, { lit, onRegion, label }) {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
     if (pts.size) { snap(); tap = null; return; }
-    if (tap && e.type === 'pointerup' && Date.now() - tap.t < 500) onTap(tap.id);
+    if (tap && e.type === 'pointerup' && Date.now() - tap.t < 500) onTap(tap.el);
     tap = null;
   };
   view.addEventListener('pointerup', up);
@@ -221,7 +255,17 @@ export function mountWorldMap(host, { lit, onRegion, label }) {
 
   let sel = null;
   const select = id => { sel?.classList.remove('sel'); sel = id ? g.querySelector(`path[data-id="${id}"]`) : null; if (sel) { sel.classList.add('sel'); g.insertBefore(sel, dots); } };
-  function onTap(id) {
+  function onTap(el) {
+    if (el?.dataset.pin != null) { select(null); onPin?.(pins[+el.dataset.pin]); return; }
+    if (el?.dataset.cl != null) { // 數字圈：放大到分得開為止
+      const gr = groups[+el.dataset.cl], xs = gr.mem.map(m => pins[m].x), ys = gr.mem.map(m => pins[m].y);
+      const b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      if (k * 1.5 >= kMax()) { onPin?.(pins[gr.mem[0]]); return; }
+      if (Math.max(b[2] - b[0], b[3] - b[1]) * k * 3 < PIN_R * 2) animateTo(Math.min(kMax() / k0, k / k0 * 3), gr.x, gr.y, 380);
+      else flyBox(b);
+      return;
+    }
+    const id = el?.dataset.id;
     if (!id) { select(null); return; }
     const r = M.byId.get(id), cc = id.slice(0, 2);
     // 台灣、日本在畫面上還很小的時候，點一下先放大到那個國家
@@ -230,5 +274,5 @@ export function mountWorldMap(host, { lit, onRegion, label }) {
     select(id);
     onRegion?.(id);
   }
-  return { flyTo, select, destroy: () => { ro.disconnect(); cancelAnimationFrame(anim); } };
+  return { flyTo, select, setPins, destroy: () => { ro.disconnect(); cancelAnimationFrame(anim); } };
 }
