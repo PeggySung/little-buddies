@@ -1,0 +1,181 @@
+// 世界地圖：去過的地區點亮（郵戳色），可以縮放、拖曳、點地區
+// 地圖資料 img/map/world.json 已經事先投影成 SVG 路徑（Natural Earth 投影，太平洋在中間），這裡只負責畫和操作
+import { $, esc, ic, toast } from './ui.js';
+import { norm, hasRegions } from './regions.js';
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+let MAP = null, loading = null;
+export function loadMap() {
+  if (MAP) return Promise.resolve(MAP);
+  return loading || (loading = fetch('img/map/world.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(j => {
+    j.byId = new Map(j.r.map(x => [x.id, x]));
+    j.byName = new Map(j.r.filter(x => x.n).map(x => [norm(x.n), x.id]));
+    // 每個國家的範圍（台灣、日本是把縣市合起來；用每塊的「主要那一塊」，海外領土不算進去）
+    j.cbox = new Map();
+    j.r.forEach(x => { const cc = x.id.slice(0, 2), m = x.m, o = j.cbox.get(cc); j.cbox.set(cc, o ? [Math.min(o[0], m[0]), Math.min(o[1], m[1]), Math.max(o[2], m[2]), Math.max(o[3], m[3])] : m.slice()); });
+    MAP = j; return j;
+  }).catch(e => { loading = null; throw e; }));
+}
+// 「其他國家」用國家名稱找代碼（例如「秘魯」→ PE）
+export const countryByName = name => (MAP && name) ? MAP.byName.get(norm(name)) || null : null;
+export const mapRegion = id => MAP?.byId.get(id) || null;
+export const countryName = cc => { const r = MAP?.byId.get(cc); return r?.n || cc; };
+
+// 上一次看的位置：資料更新重畫時不要跳回全世界
+let lastView = null;
+
+/* 把地圖放進 host
+   lit：Map(地區代碼 → 去過幾趟)
+   chips：[{ cc, label }] 快速跳到某個國家
+   onRegion(id)：點到點亮的地區
+   label(id)：灰色地區提示用的名稱 */
+export function mountWorldMap(host, { lit, chips = [], onRegion, label }) {
+  const M = MAP;
+  host.innerHTML = `<div class="wm">
+    ${chips.length ? `<div class="wm-chips" role="toolbar" aria-label="跳到">
+      <button type="button" class="wm-chip" data-fly="world">全世界</button>
+      ${chips.map(c => `<button type="button" class="wm-chip" data-fly="${esc(c.cc)}">${esc(c.label)}</button>`).join('')}</div>` : ''}
+    <div class="wm-view" role="application" aria-label="世界地圖，可以兩指縮放、拖曳，點一下看去過的旅程">
+      <svg class="wm-svg" aria-hidden="true"><g class="wm-g"></g></svg>
+      <div class="wm-zoom"><button type="button" class="iconbtn" data-z="2" aria-label="放大">${ic.plus}</button><button type="button" class="iconbtn" data-z="0.5" aria-label="縮小"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg></button></div>
+    </div>
+    <p class="wm-src tiny faint">${esc(M.src)}</p>
+  </div>`;
+  const view = $('.wm-view', host), svg = $('.wm-svg', host), g = $('.wm-g', host);
+  // 畫地區：一般地區一條路徑；台灣、日本的縣市邊界另外控制粗細
+  const frag = document.createDocumentFragment();
+  const small = []; // 很小的地區（離島、小國）：加看不見的感應圓圈，去過的再加小圓點
+  M.r.forEach(r => {
+    const p = document.createElementNS(SVGNS, 'path');
+    p.setAttribute('d', r.d);
+    p.dataset.id = r.id;
+    const n = lit.get(r.id) || 0;
+    p.setAttribute('class', 'wm-r' + (r.id.length > 2 ? ' fine' : '') + (n ? (n > 1 ? ' lit lit2' : ' lit') : ''));
+    frag.appendChild(p);
+    const size = Math.max(r.b[2] - r.b[0], r.b[3] - r.b[1]);
+    if (size < 3 || n) small.push({ r, n, size });
+  });
+  g.appendChild(frag);
+  const dots = document.createElementNS(SVGNS, 'g'), hits = document.createElementNS(SVGNS, 'g');
+  dots.setAttribute('class', 'wm-dots'); hits.setAttribute('class', 'wm-hits');
+  small.forEach(s => {
+    const mk = cls => { const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('cx', s.r.c[0]); c.setAttribute('cy', s.r.c[1]); c.setAttribute('class', cls); c.dataset.id = s.r.id; return c; };
+    if (s.n) { s.dot = mk('wm-dot' + (s.n > 1 ? ' lit2' : '')); dots.appendChild(s.dot); }
+    if (s.size < 3) { s.hit = mk('wm-hit'); hits.appendChild(s.hit); }
+  });
+  g.append(dots, hits);
+
+  // ── 視角：k＝放大倍率（地圖單位→畫面 px），tx、ty＝平移 ──
+  let cw = 0, ch = 0, k0 = 1, k = 1, tx = 0, ty = 0, anim = 0;
+  const kMax = () => k0 * 160;
+  const clamp = () => {
+    k = Math.min(kMax(), Math.max(k0, k));
+    const mw = M.w * k, mh = M.h * k;
+    tx = mw <= cw ? (cw - mw) / 2 : Math.min(0, Math.max(cw - mw, tx));
+    ty = mh <= ch ? (ch - mh) / 2 : Math.min(0, Math.max(ch - mh, ty));
+  };
+  const apply = () => {
+    clamp();
+    g.setAttribute('transform', `translate(${tx.toFixed(2)},${ty.toFixed(2)}) scale(${k.toFixed(5)})`);
+    const z = k / k0;
+    // 全世界時台灣、日本的縣市邊界幾乎看不到，放大才慢慢出現
+    svg.style.setProperty('--fsw', Math.min(0.8, Math.max(0, (z - 2) / 10)).toFixed(2) + 'px');
+    small.forEach(s => {
+      const px = s.size * k;
+      if (s.dot) { s.dot.setAttribute('r', (3.2 / k).toFixed(5)); s.dot.style.display = px < 9 ? '' : 'none'; }
+      if (s.hit) { s.hit.setAttribute('r', (13 / k).toFixed(5)); s.hit.style.display = z >= 6 && px < 22 ? '' : 'none'; }
+    });
+    lastView = { z, cx: (cw / 2 - tx) / k, cy: (ch / 2 - ty) / k };
+  };
+  const zoomAt = (f, px, py) => { const nk = Math.min(kMax(), Math.max(k0, k * f)); tx = px - (px - tx) * nk / k; ty = py - (py - ty) * nk / k; k = nk; };
+  const center = (z, cx, cy) => { k = k0 * z; tx = cw / 2 - cx * k; ty = ch / 2 - cy * k; };
+  // 動畫移到某個視角
+  const animateTo = (z1, cx1, cy1, ms = 480) => {
+    cancelAnimationFrame(anim);
+    const z0 = k / k0, cx0 = (cw / 2 - tx) / k, cy0 = (ch / 2 - ty) / k;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { center(z1, cx1, cy1); apply(); return; }
+    const t0 = performance.now();
+    const step = now => {
+      const t = Math.min(1, (now - t0) / ms), e = t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      center(z0 * Math.pow(z1 / z0, e), cx0 + (cx1 - cx0) * e, cy0 + (cy1 - cy0) * e); apply();
+      if (t < 1) anim = requestAnimationFrame(step);
+    };
+    anim = requestAnimationFrame(step);
+  };
+  const flyBox = b => {
+    const pad = 28, bw = Math.max(b[2] - b[0], 0.3), bh = Math.max(b[3] - b[1], 0.3);
+    const z = Math.min(kMax(), Math.min((cw - pad * 2) / bw, (ch - pad * 2) / bh)) / k0;
+    animateTo(Math.max(1, z), (b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
+  };
+  const flyTo = key => key === 'world' ? animateTo(1, M.w / 2, M.h / 2) : M.cbox.has(key) && flyBox(M.cbox.get(key));
+  const resize = () => {
+    const r = view.getBoundingClientRect();
+    if (!r.width) return;
+    const keep = cw ? { z: k / k0, cx: (cw / 2 - tx) / k, cy: (ch / 2 - ty) / k } : lastView;
+    cw = r.width; ch = r.height; k0 = cw / M.w;
+    svg.setAttribute('viewBox', `0 0 ${cw} ${ch}`);
+    if (keep) center(keep.z, keep.cx, keep.cy); else center(1, M.w / 2, M.h / 2);
+    apply();
+  };
+  const ro = new ResizeObserver(resize); ro.observe(view);
+  resize();
+
+  // ── 手勢：一指拖曳、兩指縮放、點一下；滑鼠滾輪縮放、雙擊放大 ──
+  const pts = new Map();
+  let base = null, tap = null;
+  const local = e => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const snap = () => {
+    const ps = [...pts.values()];
+    const c = ps.length > 1 ? [(ps[0][0] + ps[1][0]) / 2, (ps[0][1] + ps[1][1]) / 2] : ps[0];
+    const d = ps.length > 1 ? Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]) : 0;
+    base = { k, tx, ty, c, d };
+  };
+  view.addEventListener('pointerdown', e => {
+    if (e.target.closest('.wm-zoom') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    cancelAnimationFrame(anim);
+    view.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, local(e));
+    tap = pts.size === 1 ? { id: e.target.closest?.('[data-id]')?.dataset.id || null, at: local(e), t: Date.now() } : null;
+    snap();
+  });
+  view.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, local(e));
+    const ps = [...pts.values()];
+    if (tap && Math.hypot(ps[0][0] - tap.at[0], ps[0][1] - tap.at[1]) > 6) tap = null;
+    if (ps.length === 1) { tx = base.tx + ps[0][0] - base.c[0]; ty = base.ty + ps[0][1] - base.c[1]; k = base.k; }
+    else {
+      const c = [(ps[0][0] + ps[1][0]) / 2, (ps[0][1] + ps[1][1]) / 2], d = Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]);
+      const nk = Math.min(kMax(), Math.max(k0, base.k * (base.d ? d / base.d : 1)));
+      // 兩指中間那一點保持在手指下面
+      tx = c[0] - (base.c[0] - base.tx) * nk / base.k; ty = c[1] - (base.c[1] - base.ty) * nk / base.k; k = nk;
+    }
+    apply();
+  });
+  const up = e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pts.size) { snap(); tap = null; return; }
+    if (tap && e.type === 'pointerup' && Date.now() - tap.t < 500) onTap(tap.id);
+    tap = null;
+  };
+  view.addEventListener('pointerup', up);
+  view.addEventListener('pointercancel', up);
+  view.addEventListener('wheel', e => { e.preventDefault(); cancelAnimationFrame(anim); const [x, y] = local(e); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), x, y); apply(); }, { passive: false });
+  view.addEventListener('dblclick', e => { if (e.target.closest('.wm-zoom')) return; const [x, y] = local(e); const cx = (x - tx) / k, cy = (y - ty) / k; animateTo(Math.min(kMax() / k0, k / k0 * 2.5), cx, cy, 320); });
+  host.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', () => animateTo(Math.min(kMax() / k0, Math.max(1, k / k0 * +b.dataset.z)), (cw / 2 - tx) / k, (ch / 2 - ty) / k, 280)));
+  host.querySelectorAll('[data-fly]').forEach(b => b.addEventListener('click', () => flyTo(b.dataset.fly)));
+
+  let sel = null;
+  const select = id => { sel?.classList.remove('sel'); sel = id ? g.querySelector(`path[data-id="${id}"]`) : null; if (sel) { sel.classList.add('sel'); g.insertBefore(sel, dots); } };
+  function onTap(id) {
+    if (!id) { select(null); return; }
+    const r = M.byId.get(id), cc = id.slice(0, 2);
+    // 台灣、日本在畫面上還很小的時候，點一下先放大到那個國家
+    if (hasRegions(cc)) { const b = M.cbox.get(cc); if (Math.max(b[2] - b[0], b[3] - b[1]) * k < 110) { flyTo(cc); return; } }
+    if (!lit.get(id)) { select(null); toast(`還沒去過 ${label ? label(id) : (r?.n || id)}`); return; }
+    select(id);
+    onRegion?.(id);
+  }
+  return { flyTo, select, destroy: () => { ro.disconnect(); cancelAnimationFrame(anim); } };
+}

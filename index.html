@@ -357,7 +357,8 @@ div.sh-main { cursor: default; }
   .fp-c-head:hover .fp-chev { color: var(--ink); }
   .fp-r-trips a:hover { background: var(--acc-soft); }
   .fp-r-trips a:hover > svg { color: var(--ink); }
-  .stamp-cell:hover, .fp-li:hover, .stamps-link:hover { background: var(--sunk); }
+  .stamp-cell:hover, .fp-li:hover, .stamps-link:hover, .wm-trips a:hover, .city-opt:hover { background: var(--sunk); }
+  .wm-chip:hover { border-color: var(--acc); }
   .fp-li:hover .trip-go, .stamps-link:hover .stamps-go { color: var(--ink); }
   .done-link:hover, .card.trip:hover { border-color: var(--acc); }
 }
@@ -383,6 +384,49 @@ div.sh-main { cursor: default; }
 .fp-li-txt b { font-size: 15.5px; }
 .fp-li .chip { flex-shrink: 0; }
 .fp-li .trip-go svg { width: 16px; height: 16px; }
+/* 世界地圖（足跡的「國家」分頁）：沒去過淺灰，去過用郵戳色，去過 2 次以上更深 */
+:root { --map-sea: #F3EEE3; --map-land: #DCD6CA; --map-line: #F3EEE3; }
+[data-theme="dark"] { --map-sea: #161D27; --map-land: #344051; --map-line: #161D27; }
+.wm-card { padding: 12px; gap: 0; }
+.wm { display: flex; flex-direction: column; gap: 10px; }
+.wm-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px 2px; }
+.wm-chips::-webkit-scrollbar { display: none; }
+.wm-chip { flex-shrink: 0; min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1.5px solid var(--line2); background: var(--card); color: var(--ink2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.wm-chip:active { background: var(--acc-soft); border-color: var(--acc); color: var(--sel-ink); }
+.wm-chip:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 1px; }
+.wm-view { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 62dvh; border-radius: 14px; overflow: hidden; background: var(--map-sea); touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.wm-view:active { cursor: grabbing; }
+.wm-svg { display: block; width: 100%; height: 100%; }
+.wm-r { fill: var(--map-land); stroke: var(--map-line); stroke-width: .5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.wm-r.fine { stroke-width: var(--fsw, 0px); }
+.wm-r.lit { fill: color-mix(in srgb, var(--stamp) 55%, var(--map-land)); cursor: pointer; }
+.wm-r.lit2 { fill: var(--stamp); }
+.wm-r.sel { stroke: var(--ink); stroke-width: 1.6px; }
+.wm-dot { fill: color-mix(in srgb, var(--stamp) 70%, var(--map-land)); stroke: var(--card); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.wm-dot.lit2 { fill: var(--stamp); }
+.wm-hit { fill: transparent; }
+.wm-zoom { position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+.wm-zoom .iconbtn { width: 38px; height: 38px; border-radius: 12px; background: var(--card); border: 1.5px solid var(--line); box-shadow: 0 1px 3px rgba(36,50,74,.12); color: var(--ink2); }
+.wm-zoom svg { width: 18px; height: 18px; }
+.wm-src { margin: 0; font-size: 10px; line-height: 1.4; }
+.wm-sum { margin: -4px 4px 0; }
+.wm-miss { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--acc-soft); margin-top: 10px; }
+.wm-miss .fp-r-trips { background: var(--card); }
+.wm-stamps { display: flex; flex-wrap: wrap; gap: 10px; }
+.wm-trips { display: flex; flex-direction: column; background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; overflow: hidden; }
+.wm-trips a { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 10px 8px 14px; text-decoration: none; color: var(--ink); }
+.wm-trips a + a { border-top: 1px solid var(--line); }
+.wm-trips a:active { background: var(--sunk); }
+.wm-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wm-trips .av { --s: 28px; }
+/* 開新旅程：城市建議 */
+.city-box { position: relative; flex: 1 1 120px; min-width: 0; }
+.city-box input { width: 100%; }
+.city-sug { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; background: var(--card); border: 1.5px solid var(--line2); border-radius: 14px; box-shadow: 0 8px 24px rgba(36,50,74,.16); overflow: hidden; max-height: 300px; overflow-y: auto; }
+.city-opt { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; background: none; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+.city-opt + .city-opt { border-top: 1px solid var(--line); }
+.city-opt.on, .city-opt:active { background: var(--acc-soft); }
+.city-opt b { font-size: 15px; }
 .stamp-cell:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 2px; }
 .btn.danger-pri { background: var(--danger); color: var(--bg); }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

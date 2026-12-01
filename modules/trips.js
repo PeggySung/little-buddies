@@ -11,6 +11,8 @@ import { renderMoney, watchMoney } from './money.js';
 import { renderShop, watchShop } from './shop.js';
 import { COUNTRIES, countryBy, CURRENCIES, CUR_NAME, timeZones, todayIn, dayCount, tripStatus, STATUS_LABEL,
   fmtRange, placesText } from './places.js';
+import { placeRegionId, regionById, hasRegions, resolveCity, suggest } from './regions.js';
+import { loadMap, mountWorldMap, countryByName, countryName } from './worldmap.js';
 
 export const APP_VERSION = 'v0.6';
 const OTHER = 'OT';
@@ -286,6 +288,61 @@ export function renderStamps(ctx) {
   ctx.bindTop();
 }
 
+/* ───────── 世界地圖（足跡的「國家」分頁） ───────── */
+// 每個地點對到地圖上的地區；對不到的（台灣、日本的城市認不出來）另外列出來
+function fpVisits(fp) {
+  const v = new Map(), miss = [];
+  fp.forEach(t => tripPlaces(t).forEach(p => {
+    const id = placeRegionId(p, countryByName);
+    if (!id) { miss.push([t, p]); return; }
+    const x = v.get(id) || (v.set(id, { id, items: [], trips: [] }), v.get(id));
+    x.items.push([t, p]);
+    if (!x.trips.includes(t)) x.trips.push(t);
+  }));
+  return { v, miss };
+}
+// 地區顯示名稱：台灣、日本用縣市全名，其他國家用國名
+const regionTitle = id => regionById(id)?.full || countryBy(id)?.name || countryName(id);
+function drawWorld(ctx, fp, d) {
+  const host = $('#wmHost');
+  loadMap().then(() => {
+    if (!host.isConnected) return;
+    const { v, miss } = fpVisits(fp);
+    const lit = new Map([...v].map(([id, x]) => [id, x.trips.length]));
+    const chips = [];
+    d.countries.forEach(c => { const cc = c.code === OTHER ? countryByName(c.name) : c.code; if (cc && !chips.some(x => x.cc === cc)) chips.push({ cc, label: c.name }); });
+    mountWorldMap(host, { lit, chips, label: regionTitle, onRegion: id => regionSheet(ctx, id, v.get(id)) });
+    const lead = `<p class="tiny faint wm-sum">已點亮 <b class="num">${v.size}</b> 個地區・<b class="num">${d.countries.length}</b> 個國家。去過越多次顏色越深。</p>`;
+    const uid = ctx.S.user.uid;
+    $('#wmMiss').innerHTML = lead + (miss.length ? `<section class="wm-miss">
+        <p class="small" style="margin:0"><b>有 ${miss.length} 個地點還沒對上地圖</b></p>
+        <p class="tiny faint" style="margin:0">城市欄是空的或認不出來。${miss.some(([t]) => t.ownerUid === uid) ? '到「編輯旅程」重新選一次城市建議，就會點亮。' : '請開旅程的人到「編輯旅程」重新選一次城市建議。'}</p>
+        <div class="fp-r-trips">${miss.map(([t, p]) => `<a href="#/trip/${esc(t.id)}${t.ownerUid === uid ? '/edit' : ''}">
+          <span class="fp-t-name">${esc(placeCountry(p))}・${esc(p.city || '（沒有填城市）')}</span><span class="fp-t-date">${esc(t.name)}</span>${ic.chev}</a>`).join('')}</div>
+      </section>` : '');
+  }).catch(e => {
+    console.error(e);
+    if (host.isConnected) host.innerHTML = '<p class="small muted" style="margin:24px 0;text-align:center">地圖載入失敗。連上網路後再重新整理一次。</p>';
+  });
+}
+// 點亮的地區：地區名稱、去過幾次、郵戳、旅程清單（點了到那趟旅程）
+function regionSheet(ctx, id, x) {
+  if (!x) return;
+  const r = regionById(id), cc = id.slice(0, 2);
+  const sub = r ? [countryBy(cc)?.name, r.area && r.area !== r.name ? r.area + '地方' : ''].filter(Boolean).join('・') : '';
+  const ts = [...x.trips].sort(byStart);
+  openSheet(`${sheetHead(esc(regionTitle(id)))}
+    <div class="row" style="gap:8px;margin-top:-8px">${sub ? `<span class="small muted">${esc(sub)}</span>` : ''}<span class="badge">去過 ${ts.length} 次</span></div>
+    <div class="wm-stamps">${x.items.map(([t, p]) => stampHTML(t, 64, 0, p)).join('')}</div>
+    <div class="wm-trips">${ts.map(t => `<a href="#/trip/${esc(t.id)}">
+      <span class="wm-t"><b class="ellip">${esc(t.name)}</b><span class="tiny faint num">${fmtRange(t.start, t.end)} · ${dayCount(t.start, t.end)} 天</span></span>
+      ${avatarsRow(t, 4)}<span class="trip-go" aria-hidden="true">${ic.chev}</span></a>`).join('')}</div>`, s => {
+    const bg = s.parentNode;
+    bg.addEventListener('click', e => { if (e.target === bg) closeSheet(); }); // 點外面關掉（這裡沒有要填的東西）
+    s.querySelectorAll('.wm-trips a').forEach(a => a.addEventListener('click', () => closeSheet(true)));
+  });
+}
+
 /* ───────── 我的足跡：上面三個數字可以切換明細（國家、旅程列表、旅伴） ───────── */
 // 國旗：用國家代碼組成國旗 emoji；「其他國家」用地球
 // 有些電腦（例如 Windows）沒有國旗 emoji，會變成兩個字母：偵測到的話改成置中的國家代碼文字
@@ -330,8 +387,10 @@ export function renderFootprints(ctx, tab) {
             ${tripStatus(t) === 'now' ? `<span class="chip">${STATUS_LABEL.now}</span>` : ''}
             <span class="trip-go" aria-hidden="true">${ic.chev}</span></a>`).join('')}</div></section>`).join('');
   } else if (tab === 'country') {
+    // 上面是世界地圖（去過的地區點亮），下面是國家＋地區的展開卡片
     // 國家、地區都照第一次去的時間由早到晚（fpData 本來就照時間收集）
-    body = d.countries.map(c => {
+    body = `<section class="card wm-card"><div id="wmHost"><div class="spinner" style="margin:60px auto" role="status" aria-label="地圖載入中"></div></div></section>
+      <div id="wmMiss"></div>` + d.countries.map(c => {
       const rs = d.regions.filter(r => r.country === c.name);
       const open = fpOpen(tab, c.name);
       const fl = flagEmoji(c.code);
@@ -362,6 +421,7 @@ export function renderFootprints(ctx, tab) {
     ${body}
   </div>`;
   ctx.bindTop();
+  if (tab === 'country' && fp.length) drawWorld(ctx, fp, d);
   // 國家卡片展開／收合（不重畫整頁，用 CSS 動畫）
   $$('[data-fpc]').forEach(b => b.addEventListener('click', () => {
     const card = b.closest('.fp-country'), on = !card.classList.contains('open');
@@ -408,10 +468,11 @@ export function renderTripForm(ctx, tripId) {
             ${COUNTRIES.map(c => `<option value="${c.code}" ${p.country === c.code ? 'selected' : ''}>${c.name}</option>`).join('')}
             <option value="${OTHER}" ${p.country === OTHER ? 'selected' : ''}>其他國家</option></select>
           ${p.country === OTHER ? `<input class="input" data-pn="${i}" maxlength="40" value="${esc(p.countryName || '')}" placeholder="國家" aria-label="國家名稱">` : ''}
-          <input class="input" data-pcity="${i}" maxlength="100" value="${esc(p.city || '')}" placeholder="城市／地區（選填）" aria-label="第 ${i + 1} 個目的地的城市">
+          <div class="city-box"><input class="input" data-pcity="${i}" maxlength="100" value="${esc(p.city || '')}" placeholder="${hasRegions(p.country) ? '城市／景點（會跳出建議）' : '城市／地區（選填）'}" aria-label="第 ${i + 1} 個目的地的城市" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sug${i}"><div class="city-sug" id="sug${i}" role="listbox" hidden></div></div>
           ${f.places.length > 1 ? `<button type="button" class="iconbtn" data-prm="${i}" aria-label="移除這個目的地">✕</button>` : ''}
         </div>`).join('')}
         <button type="button" class="btn" id="addPlace">${ic.plus}再加一個目的地</button>
+        ${f.places.some(p => hasRegions(p.country)) ? '<span class="tiny faint">台灣、日本的城市可以打中文、日文或英文，選了建議就會在「我的足跡」的世界地圖上點亮。</span>' : ''}
       </div>
       <div class="grid2">
         <label class="field"><span>出發日</span><input class="input" type="date" id="tStart" value="${esc(f.start)}"></label>
@@ -440,19 +501,22 @@ export function renderTripForm(ctx, tripId) {
   };
   $$('[data-pc]').forEach(el => el.addEventListener('change', () => {
     sync();
-    const i = +el.dataset.pc; f.places[i].country = el.value;
+    const i = +el.dataset.pc; f.places[i].country = el.value; delete f.places[i].rid;
     const c = countryBy(el.value);
     if (i === 0 && c && !editing) { f.currency = c.cur; f.tz = c.tz; } // 第一個國家決定預設幣別和時區
     renderTripForm(ctx, tripId);
   }));
   $$('[data-prm]').forEach(el => el.addEventListener('click', () => { sync(); f.places.splice(+el.dataset.prm, 1); renderTripForm(ctx, tripId); }));
+  $$('[data-pcity]').forEach(el => citySuggest(el, f.places[+el.dataset.pcity]));
   $('#addPlace').addEventListener('click', () => { sync(); f.places.push({ country: f.places[f.places.length - 1].country, city: '' }); renderTripForm(ctx, tripId); });
   $('#tStart').addEventListener('change', () => { sync(); if (!f.end || f.end < f.start) { $('#tEnd').value = f.start; f.end = f.start; } $('#tEnd').min = f.start; });
   $('#saveTrip').addEventListener('click', async () => {
     sync();
     const err = validateTrip(f);
     if (err) { $('#err').textContent = err; $('#err').classList.remove('hidden'); return; }
-    const data = { name: f.name.trim(), places: f.places.map(p => p.country === OTHER ? { country: OTHER, countryName: p.countryName.trim(), city: (p.city || '').trim() } : { country: p.country, city: (p.city || '').trim() }),
+    // 台灣、日本：存地區代碼（選了建議的用那個；自己打的字就試著對對看），世界地圖才點得亮
+    const withRid = p => { const city = (p.city || '').trim(), o = { country: p.country, city }; if (hasRegions(p.country)) { const rid = p.rid || resolveCity(p.country, city); if (rid) o.rid = rid; } return o; };
+    const data = { name: f.name.trim(), places: f.places.map(p => p.country === OTHER ? { country: OTHER, countryName: p.countryName.trim(), city: (p.city || '').trim() } : withRid(p)),
       start: f.start, end: f.end, currency: f.currency, tz: f.tz, settleCurrency: f.settleCurrency, updatedAt: serverTimestamp() };
     const b = $('#saveTrip'); b.disabled = true;
     try {
@@ -473,6 +537,32 @@ export function renderTripForm(ctx, tripId) {
     try { await deleteTripAll(ctx, editing); form = null; location.hash = '#/'; toast('已刪除'); }
     catch (e) { b.disabled = false; b.textContent = '刪除這趟旅程'; toast('刪除失敗：' + (e?.code || e?.message)); }
   });
+}
+// 城市欄的建議清單：打字就跳出（台灣、日本），選了就記下地區代碼；再改字就清掉，存檔時重新對
+function citySuggest(inp, place) {
+  const box = inp.nextElementSibling;
+  let items = [], on = -1;
+  const hide = () => { box.hidden = true; inp.setAttribute('aria-expanded', 'false'); on = -1; };
+  const show = () => {
+    items = suggest(place.country, inp.value);
+    if (!items.length) return hide();
+    box.innerHTML = items.map((x, j) => `<button type="button" role="option" class="city-opt" data-j="${j}" tabindex="-1"><b>${esc(x.label)}</b>${x.sub ? `<span class="tiny faint">${esc(x.sub)}</span>` : ''}</button>`).join('');
+    box.hidden = false; inp.setAttribute('aria-expanded', 'true'); on = -1;
+  };
+  const pick = j => { const x = items[j]; if (!x) return; inp.value = x.label; place.city = x.label; place.rid = x.rid; hide(); };
+  const mark = () => box.querySelectorAll('.city-opt').forEach((b, j) => b.classList.toggle('on', j === on));
+  inp.addEventListener('input', () => { delete place.rid; place.city = inp.value; show(); });
+  inp.addEventListener('focus', () => { if (inp.value && !place.rid) show(); });
+  inp.addEventListener('blur', () => setTimeout(hide, 120));
+  inp.addEventListener('keydown', e => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); on = (on + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; mark(); }
+    else if (e.key === 'Enter' && on >= 0) { e.preventDefault(); pick(on); }
+    else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
+  });
+  // 用 pointerdown 選：搶在輸入框失去焦點之前
+  box.addEventListener('pointerdown', e => { const b = e.target.closest('[data-j]'); if (b) { e.preventDefault(); pick(+b.dataset.j); } });
+  box.addEventListener('click', e => { const b = e.target.closest('[data-j]'); if (b) pick(+b.dataset.j); });
 }
 function validateTrip(f) {
   if (!f.name.trim()) return '請填旅程名稱';
