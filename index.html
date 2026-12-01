@@ -430,6 +430,15 @@ div.sh-main { cursor: default; }
 .wm-trips a:active { background: var(--sunk); }
 .wm-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .wm-trips .av { --s: 28px; }
+/* 編輯行程：地點找到哪裡（只是提示） */
+.geo-st { display: flex; gap: 6px; align-items: flex-start; margin-top: -6px; padding: 8px 10px; border-radius: 12px; font-size: 12.5px; line-height: 1.5; }
+.geo-st[hidden] { display: none; }
+.geo-st svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
+.geo-st a { color: inherit; font-weight: 700; white-space: nowrap; }
+.geo-st.ok { background: color-mix(in srgb, #10B981 14%, var(--card)); color: color-mix(in srgb, #0B7A55 85%, var(--ink)); }
+.geo-st.miss, .geo-st.err { background: var(--acc-soft); color: var(--ink2); }
+.geo-st.wait { background: var(--sunk); color: var(--ink3); }
+[data-theme="dark"] .geo-st.ok { color: #6EE7B7; }
 /* 開新旅程：城市建議 */
 .city-box { position: relative; flex: 1 1 120px; min-width: 0; }
 .city-box input { width: 100%; }

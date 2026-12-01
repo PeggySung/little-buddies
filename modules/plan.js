@@ -1,8 +1,9 @@
 // 行程：每天的時間軸、現在進行中、新增／編輯、地圖與導航、備案
-import { doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, deleteField, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { $, $$, esc, ic, toast, copyText, localGet, localSet } from './ui.js';
 import { todayIn, dayCount, tripStatus } from './places.js';
 import { bookingEvents, dayTexts } from './book.js';
+import { isPinKind, lookup, tripCountries, osmLink, parseCoords } from './geo.js';
 import { mountDayWx, setTodayPlace, guessDayPlace, guessedPlace } from './weather.js';
 
 // 類型圖示：11/20 改成自己畫的線條 SVG（跟底部分頁同一套粗細），顏色跟著深淺色主題
@@ -37,8 +38,12 @@ export const kindIcon = (k, go, cls = '') => `<span class="kind ${cls} ${go ? 'g
 const kindImg = (x, cls = '') => { const k = kindOf(x); return kindIcon(k, isGo(k), cls); };
 const durLabel = k => `${isGo(k) ? '車程時間' : '停留時間'}（分鐘，選填）`;
 const W = ['日', '一', '二', '三', '四', '五', '六'];
-const mapsSearch = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
-const mapsDir = (q, mode = 'driving') => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}&travelmode=${mode}`;
+// 地點可以是店名、地址、經緯度，或貼上的 Google Maps 網址：
+// 有經緯度就用經緯度；是網址（沒有經緯度，例如 maps.app.goo.gl 短網址）就直接打開那個網址
+const mapLink = q => /^https?:\/\/[^\s"'<>]+$/i.test(q) && !parseCoords(q) ? q : null;
+const mapQ = q => { const c = parseCoords(q); return c ? `${c.lat},${c.lng}` : q; };
+const mapsSearch = q => mapLink(q) || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQ(q))}`;
+const mapsDir = (q, mode = 'driving') => mapLink(q) || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(mapQ(q))}&travelmode=${mode}`;
 const toMin = t => (/^\d{1,2}:\d{2}$/.test(t || '') ? +t.split(':')[0] * 60 + +t.split(':')[1] : null);
 const fmtMin = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const durOf = x => { const a = toMin(x.start), b = toMin(x.end); return a !== null && b !== null && b >= a ? b - a : null; };
@@ -452,7 +457,8 @@ function editItem(ctx, t, x, day, japan) {
     <p class="tiny" id="fMins" style="margin:-4px 2px 0;min-height:1em"></p>
     <label class="field"><span>備註（一行一點）</span><textarea class="input" id="fNote" rows="3" maxlength="2000">${esc(x.note)}</textarea></label>
     <label class="field"><span>金額（參考，選填）</span><input class="input" id="fPrice" value="${esc(x.price)}" maxlength="40" placeholder="例如 ¥2,000／人"></label>
-    <label class="field"><span>Google Maps 地點（店名或地址）</span><input class="input" id="fMap" value="${esc(x.map)}" maxlength="200" placeholder="填了就會出現「地圖」「導航」按鈕"></label>
+    <label class="field"><span>Google Maps 地點（店名或地址）</span><input class="input" id="fMap" value="${esc(x.map)}" maxlength="200" placeholder="店名、地址，或貼上 Google Maps 網址"></label>
+    <div class="geo-st" id="fGeo" role="status" aria-live="polite" hidden></div>
     <a class="tiny" id="fMapTest" href="#" target="_blank" rel="noopener" style="margin-top:-4px">在 Google Maps 檢查這個地點 ›</a>
     ${japan || x.mapcode ? `<label class="field"><span>Mapcode（日本自駕導航用，選填）</span><input class="input" id="fMc" value="${esc(x.mapcode)}" maxlength="30" inputmode="numeric" placeholder="例如 553 075 797*77"></label>` : ''}
     ${!isNew && who ? `<p class="tiny faint" style="margin:0">最後修改：${esc(who)}${when ? `・${when.getMonth() + 1}/${when.getDate()} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` : ''}</p>` : ''}
@@ -480,13 +486,57 @@ function editItem(ctx, t, x, day, japan) {
     $$('[data-dur]', s).forEach(c => c.addEventListener('click', () => { fD.value = c.dataset.dur; fromDur(); upd(); }));
     $('#fKind', s).addEventListener('change', e => { $('#fDurLbl', s).textContent = durLabel(e.target.value); });
     $('#fMap', s).addEventListener('input', upd); upd();
-    $('#fSave', s).addEventListener('click', () => {
+    /* 地點座標：打完地點（停下來 1 秒或離開欄位）就去查，下面顯示找到哪裡；只是提示，不用另外按確認
+       景點、美食、住宿、購物才查（交通類不畫在足跡地圖上） */
+    const fMap = $('#fMap', s), fKind = $('#fKind', s), gEl = $('#fGeo', s);
+    const gs = { q: x.geo ? x.geo.q : null, res: x.geo || null, p: null, err: false };
+    const showGeo = () => {
+      const q = fMap.value.trim();
+      const on = q && isPinKind(fKind.value) && gs.q === q && (gs.p || gs.res || gs.err);
+      gEl.hidden = !on;
+      if (!on) return;
+      const r = gs.res;
+      gEl.className = 'geo-st ' + (gs.p ? 'wait' : gs.err ? 'err' : r.miss ? 'miss' : 'ok');
+      gEl.innerHTML = `${ic.pin}<span>${gs.p ? '正在找這個地點…'
+        : gs.err ? '現在連不上地點查詢，一樣可以存，之後會自動再找一次。'
+        : r.miss ? '找不到這個地點。一樣可以存，只是不會出現在足跡地圖上；可以改成完整地址，或貼上 Google Maps 網址。'
+        : `找到：${esc(r.name || '')} <a href="${osmLink(r)}" target="_blank" rel="noopener">在地圖上看</a>`}</span>`;
+    };
+    const findGeo = () => {
+      const q = fMap.value.trim();
+      if (!q || !isPinKind(fKind.value)) { showGeo(); return Promise.resolve(null); }
+      if (gs.q === q && (gs.p || gs.res)) return gs.p || Promise.resolve(gs.res);
+      Object.assign(gs, { q, res: null, err: false });
+      const p = gs.p = lookup(q, tripCountries(t)).then(r => r, () => null).then(r => {
+        if (gs.q === q) { gs.p = null; gs.res = r; gs.err = !r; showGeo(); }
+        return r;
+      });
+      showGeo();
+      return p;
+    };
+    let gT = 0;
+    fMap.addEventListener('input', () => { clearTimeout(gT); showGeo(); gT = setTimeout(findGeo, 1000); });
+    fMap.addEventListener('change', () => { clearTimeout(gT); findGeo(); });
+    fKind.addEventListener('change', () => { showGeo(); findGeo(); });
+    showGeo();
+    $('#fSave', s).addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
       const v = id => ($(id, s)?.value || '').trim();
       const title = v('#fTitle'); if (!title) { toast('請填寫行程項目'); return; }
       const sm = toMin(v('#fStart')), em = toMin(v('#fEnd'));
       if (em !== null && (sm === null || em < sm)) { toast(sm === null ? '有結束時間時，請先填開始時間' : '結束時間不能早於開始時間'); return; }
       const data = { day: +v('#fDay'), start: v('#fStart'), end: v('#fEnd'), title, kind: v('#fKind'), note: $('#fNote', s).value.replace(/\r/g, '').trim(),
         price: v('#fPrice'), map: v('#fMap'), mapcode: v('#fMc'), updatedBy: S.user.uid, updatedAt: serverTimestamp() };
+      // 座標：還沒查完就等一下（最多 6 秒；沒網路就不等），查不到或連不上就先不存，足跡地圖會在背景補查
+      if (data.map && isPinKind(data.kind) && !(gs.q === data.map && gs.res) && navigator.onLine) {
+        btn.disabled = true; const old = btn.textContent; btn.textContent = '找地點中…';
+        await Promise.race([findGeo(), new Promise(r => setTimeout(r, 6000))]);
+        btn.disabled = false; btn.textContent = old;
+        if (!document.body.contains(btn)) return; // 等的時候卡片被關掉了
+      }
+      const geo = data.map && isPinKind(data.kind) && gs.q === data.map && gs.res ? gs.res : null;
+      if (geo) data.geo = geo; else if (!isNew && x.geo) data.geo = deleteField();
       // 不等伺服器回應：沒網路時先存在手機上，恢復連線後自動同步
       const p = isNew
         ? setDoc(doc(collection(S.db, 'trips', t.id, 'items')), { ...data, order: Date.now(), createdBy: S.user.uid, createdAt: serverTimestamp() })
