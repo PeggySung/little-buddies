@@ -5,7 +5,8 @@ import { $, $$, esc, ic, toast, localGet, localSet, copyText, tabFrom, tabSlide,
 import { avatarHTML } from './profile.js';
 import { openSheet, closeSheet, kindIcon } from './plan.js';
 import { CUR_NAME, CURRENCIES, todayIn } from './places.js';
-import { watchCards, cardsLoaded, cardById, cardsOwnedBy, shortName, cardArt, methodsFor, methodLabel, fancySelect } from './cards.js';
+import { watchCards, cardsLoaded, cardById, cardsOwnedBy, shortName, cardArt, methodsFor, methodLabel, fancySelect, myOf } from './cards.js';
+import { calc, capStatus, payCountry, tripCountries, refreshFx, fxGuess } from './reward.js';
 
 /* ───────── 幣別與金額（內部一律用「分」＝ 金額 × 100 的整數）───────── */
 // 沒有小數的幣別：平均分攤時以 1 元為單位，不會出現 ¥333.34
@@ -326,6 +327,7 @@ export function renderMoney(ctx, t) {
     write(updateDoc(doc(ctx.S.db, 'trips', t.id, 'expenses', e.id), { rec: on, updatedBy: me, updatedAt: serverTimestamp() }));
   }));
   $('#ccTodo', host)?.addEventListener('click', () => { localSet('cctodo', localGet('cctodo') === '1' ? null : '1'); renderMoney(ctx, t); });
+  $('#lfFold', host)?.addEventListener('click', () => { localSet('lffold', localGet('lffold') === '1' ? null : '1'); renderMoney(ctx, t); $('#lfFold', host)?.focus(); });
   $$('[data-mfold]', host).forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.mfold, closing = b.getAttribute('aria-expanded') === 'true';
     const f = fold.get(t.id); f[k] = closing; fold.set(t.id, f);
@@ -426,6 +428,16 @@ function rowHTML(t, e, me, solo) {
   </button>`;
 }
 
+/* ───────── 刷卡回饋：這個人用這張卡的記帳（算已用額度、門檻）───────── */
+const asTx = (t, e) => ({ date: e.date || '9999-12-31', cur: e.cur, amount: Number(e.amount) || 0, name: e.name, cat: e.cat, method: e.method || 'card', country: payCountry(t, e.cur), id: e.id, at: e.createdAt?.seconds || 9e12 });
+// before：只算排在這筆之前的（日期早，或同一天先記的）
+function cardHist(t, uid, cardId, before = null) {
+  const list = cache[t.id]?.list || [];
+  return list.filter(e => e.pay === 'card' && e.cardId === cardId && onePayer(e) === uid && e.id !== before?.id).map(e => asTx(t, e))
+    .filter(h => !before || h.date < before.date || (h.date === before.date && h.at < before.at)).sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at);
+}
+const pct = r => `${Math.round(r * 10) / 10}%`;
+
 /* ───────── 刷卡：記帳的小標籤、帳單核對 ───────── */
 // 只有一位付款人時才記是哪張卡（卡是付款人的）
 const onePayer = e => e.paid && Object.keys(e.paid).length > 1 ? null : (e.payer || (e.paid ? Object.keys(e.paid)[0] : null) || null);
@@ -437,10 +449,28 @@ function payTag(e) {
   return `${cardArt(c, 's')}${esc(shortName(c))}`;
 }
 const md = ds => ds && ds !== '9999-12-31' ? `${+ds.slice(5, 7)}/${+ds.slice(8, 10)}` : '';
+// 剩餘回饋：自己勾的卡，在這趟的國家有上限或門檻的規則（旅程結束後顯示最後一天的狀態）
+function leftHTML(t, me) {
+  const today = todayIn(t.tz), date = today < t.start ? t.start : today > t.end ? t.end : today, cs = tripCountries(t);
+  const rows = [], guessed = new Set();
+  cardsOwnedBy(me).forEach(c => capStatus(c, myOf(c, me), date, cs.length ? cs : ['JP'], cardHist(t, me, c.id)).forEach(x => {
+    if (x.guessed) guessed.add(shortName(c));
+    rows.push(x.type === 'th'
+      ? `<div class="lf"><span class="lf-n">${cardArt(c, 's')}<span>${esc(shortName(c))}・${esc(x.rule.name)}</span></span><span class="tiny muted">再刷 <b class="num">NT$${Math.ceil(x.need).toLocaleString('en-US')}</b> 解鎖 +${x.rule.rate}%</span></div>`
+      : `<div class="lf ${x.used >= x.cap ? 'full' : ''}"><span class="lf-n">${cardArt(c, 's')}<span>${esc(shortName(c))}・${esc(x.rule.name)}</span></span>
+          <span class="lf-v num">${x.used >= x.cap ? '已用完' : `${x.spend ? '已刷 ' : ''}NT$${Math.round(x.used).toLocaleString('en-US')} / ${x.cap.toLocaleString('en-US')}`}</span>
+          <div class="cc-bar"><i style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></i></div></div>`);
+  }));
+  if (!rows.length) return '';
+  const open = localGet('lffold') !== '1';
+  return `<section class="card" style="gap:10px"><button type="button" class="sec-h fold" id="lfFold" aria-expanded="${open}" style="padding:0"><span>剩餘回饋</span>${ic.down}</button>
+    ${open ? `${rows.join('')}${guessed.size ? `<span class="tiny faint">${esc([...guessed].join('、'))}沒設結帳日，用自然月估算</span>` : ''}` : ''}</section>`;
+}
 function cardTabHTML(t, list, me) {
   const xs = list.filter(e => e.pay === 'card' && onePayer(e) === me);
-  if (!xs.length) return `<section class="card empty"><p class="small muted" style="margin:0">還沒有你刷卡的記帳。記帳時選「刷卡」和哪張卡，回國後在這裡對帳單。</p></section>`;
+  if (!xs.length) return `${leftHTML(t, me)}<section class="card empty"><p class="small muted" style="margin:0">還沒有你刷卡的記帳。記帳時選「刷卡」和哪張卡，回國後在這裡對帳單。</p></section>`;
   const todo = localGet('cctodo') === '1', done = xs.filter(e => e.rec).length;
+  const left = leftHTML(t, me);
   const groups = new Map();
   xs.forEach(e => { const k = e.cardId ? `${e.cardId}|${e.method || ''}` : ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
   const label = k => k ? shortName(cardById(k.split('|')[0])) + k.split('|')[1] : '￿';
@@ -458,7 +488,7 @@ function cardTabHTML(t, list, me) {
           <button type="button" class="cc-it" data-ex="${esc(e.id)}" aria-label="${esc(e.name)}，編輯"><span class="mn-name">${esc(e.name)}</span><span class="tiny faint num">${md(e.date)}</span></button>
           <b class="num cc-amt">${money(toC(e.amount), e.cur)}</b></div>`).join('')}</div></section>`;
   }).join('');
-  return `<section class="card" style="gap:8px"><div class="row" style="justify-content:space-between"><b>帳單核對</b><span class="num"><b>${done}</b> / ${xs.length}</span></div>
+  return `${left}<section class="card" style="gap:8px"><div class="row" style="justify-content:space-between"><b>帳單核對</b><span class="num"><b>${done}</b> / ${xs.length}</span></div>
       <div class="cc-bar" aria-hidden="true"><i style="width:${Math.round(done / xs.length * 100)}%"></i></div></section>
     <div class="mn-filter"><button type="button" class="pillbtn" id="ccTodo" aria-pressed="${todo}">只看還沒核對</button></div>
     ${secs || '<div class="card empty"><p class="small muted" style="margin:0">全部核對完了 🎉</p></div>'}`;
@@ -751,6 +781,7 @@ function editExpense(ctx, t, e, pre = null) {
   let cat = e?.cat || pre?.cat || (isNew ? localGet('mncat:' + t.id) : '') || 'food';
   // 付款方式：現金／刷卡；刷卡時記哪張卡、怎麼刷（不影響金額，鎖定後也能改）
   let pay = e ? (e.pay || null) : 'cash', cardId = e?.cardId || null, method = e?.method || null;
+  let picked = !!e?.cardId, rwOpen = false; // picked：自己選過卡就不再自動換成推薦的
   const moreOpen = !!(proxy.length || refund || settled.length || e?.note);
   const memBtn = (attr, u, on) => `<button type="button" class="mem" data-${attr}="${esc(u)}" aria-pressed="${on}">${av(t, u, 'sm')}<span>${esc(nm(t, u))}</span></button>`;
   const allPeople = orderOf(t, [...payers, ...split]);
@@ -1033,28 +1064,49 @@ function editExpense(ctx, t, e, pre = null) {
       }));
       paintLock();
     };
+    // 回饋一行：約回饋多少；點開看怎麼算、還能多拿多少、其他選擇
+    const rwHTML = (z, recs) => {
+      const r = z.r, best = recs[0], isBest = best && best.c.id === z.c.id && best.m === z.m;
+      const det = rwOpen ? `<div class="rw-det">
+          ${r.lines.map(l => `<div class="rw-l"><span>${esc(l.rule.name)}</span><span class="num">${l.rule.kind === 'bonus' ? '+' : ''}${l.rule.rate}%${l.capped ? '（到上限）' : l.left != null ? `（還剩 NT$${Math.round(l.left).toLocaleString('en-US')}）` : ''}</span></div>`).join('')}
+          ${r.fee ? `<div class="rw-l"><span>國外交易手續費</span><span class="num">−${z.c.foreignFee ?? 1.5}%</span></div>` : ''}
+          ${r.hints.map(h => `<div class="rw-l hint"><span>${h.type === 'reg' ? `登錄「${esc(h.rule.name)}」可再 +${h.rule.rate}%` : `${esc(h.rule.name)}：再刷 NT$${Math.ceil(h.need).toLocaleString('en-US')} 解鎖 +${h.rule.rate}%`}</span></div>`).join('')}
+          ${recs.filter((o, i) => o.c.id !== z.c.id && recs.findIndex(q => q.c.id === o.c.id) === i).slice(0, 2).map(o => `<div class="rw-l alt"><span>${cardArt(o.c, 's')}${esc(shortName(o.c))}・${esc(methodLabel(o.c, o.m))}</span><span class="num">${pct(o.r.rate)}</span></div>`).join('')}
+          <span class="tiny faint">估算，以銀行帳單為準${fxGuess(cur) ? '・匯率用大概的' : ''}</span></div>` : '';
+      return `<button type="button" class="cc-rw" id="eRw" aria-expanded="${rwOpen}"><span>約回饋 <b class="num">${money(toC(r.net ?? 0), cur)}</b>・<span class="num">${pct(r.rate)}</span>${isBest ? '<span class="tag">最划算</span>' : ''}${r.hints.length ? '<span class="rw-dot" aria-label="還能多拿">●</span>' : ''}</span>${ic.down}</button>${det}`;
+    };
     const paintPay = () => {
       const box = $('#ePayWrap', s); if (!box) return;
       const u = payers.length === 1 ? payers[0] : null, owned = u ? cardsOwnedBy(u) : [];
       if (pay === 'card' && u && cardId && cardsLoaded() && !owned.some(c => c.id === cardId) && cardId !== e?.cardId) { cardId = null; method = null; } // 換了付款人
+      // 回饋估算：付款人的每張卡 × 每種刷法
+      const amt = A() / 100, date = $('#eDate', s)?.value || todayIn(t.tz);
+      const x = { date, cur, amount: amt, name: $('#eName', s)?.value || '', cat, country: payCountry(t, cur), id: e?.id, at: e?.createdAt?.seconds || 9e12 };
+      const recs = pay === 'card' && u && cardsLoaded() && amt > 0 ? owned.flatMap(c2 => { const h = cardHist(t, u, c2.id, x); return methodsFor(c2, u === me).map(([m]) => ({ c: c2, m, r: calc(c2, myOf(c2, u), { ...x, method: m }, h) })); }).sort((a, b) => b.r.netTwd - a.r.netTwd) : [];
+      const bestOf = id => recs.find(z => z.c.id === id);
+      if (pay === 'card' && u && !picked && recs.length && recs[0].c.rules?.length) { cardId = recs[0].c.id; method = recs[0].m; }
       if (pay === 'card' && u && !cardId && cardsLoaded()) { const last = localGet('mncard:' + u); cardId = (owned.find(c => c.id === last) || (owned.length === 1 ? owned[0] : null))?.id || null; method = null; }
       const old = cardId && !owned.some(c => c.id === cardId) ? cardById(cardId) : null, opts = old ? [...owned, old] : owned;
       const c = cardId ? cardById(cardId) : null, ms = c ? methodsFor(c, u === me) : [];
       if (c && method && !ms.some(([k]) => k === method)) ms.push([method, methodLabel(c, method)]);
-      if (c && !method) { const lm = localGet('mnmeth:' + cardId); method = (ms.find(([k]) => k === lm) || ms.find(([k]) => k === 'googlepay') || ms[0])?.[0] || null; }
+      if (c && !method) { const lm = localGet('mnmeth:' + cardId), b = bestOf(cardId); method = (b && !picked ? ms.find(([k]) => k === b.m) : null)?.[0] || (ms.find(([k]) => k === lm) || ms.find(([k]) => k === 'googlepay') || ms[0])?.[0] || null; }
+      const recOf = (id, m) => recs.find(z => z.c.id === id && z.m === m), cur0 = c && method ? recOf(c.id, method) : null;
       box.innerHTML = `<span id="lblPay">付款</span>
         <div class="seg" role="group" aria-labelledby="lblPay"><button type="button" data-pay="cash" aria-pressed="${pay === 'cash'}">現金</button><button type="button" data-pay="card" aria-pressed="${pay === 'card'}">${ic.money}刷卡</button></div>
         ${pay !== 'card' ? '' : !u ? '<span class="tiny faint">好幾個人一起付時，不記是哪張卡</span>' : !cardsLoaded() ? ''
           : !opts.length ? `<span class="tiny faint">${u === me ? '你' : esc(nm(t, u))}還沒勾選有哪些卡（個人檔案 › 我的信用卡）</span>`
           : `<div class="cc-sel">${c ? cardArt(c) : ''}
-              <select class="input" id="eCard" aria-label="哪張卡"><option value="" disabled hidden ${c ? '' : 'selected'}>選哪張卡…</option>${opts.map(x => `<option value="${esc(x.id)}" ${x.id === cardId ? 'selected' : ''}>${esc(shortName(x))}</option>`).join('')}</select>
-              ${c ? `<select class="input" id="eMeth" aria-label="怎麼刷">${ms.map(([k, l]) => `<option value="${esc(k)}" ${k === method ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>` : ''}</div>`}`;
+              <select class="input" id="eCard" aria-label="哪張卡"><option value="" disabled hidden ${c ? '' : 'selected'}>選哪張卡…</option>${opts.map(x => `<option value="${esc(x.id)}" ${x.id === cardId ? 'selected' : ''} data-rate="${bestOf(x.id) ? pct(bestOf(x.id).r.rate) : ''}">${esc(shortName(x))}</option>`).join('')}</select>
+              ${c ? `<select class="input" id="eMeth" aria-label="怎麼刷">${ms.map(([k, l]) => `<option value="${esc(k)}" ${k === method ? 'selected' : ''} data-rate="${recOf(c.id, k) ? pct(recOf(c.id, k).r.rate) : ''}">${esc(l)}</option>`).join('')}</select>` : ''}</div>
+            ${cur0 && c.rules?.length ? rwHTML(cur0, recs) : ''}`}`;
       $$('[data-pay]', box).forEach(b => b.addEventListener('click', () => { pay = b.dataset.pay; paintPay(); }));
-      fancySelect($('#eCard', box), o => o.value ? cardArt(cardById(o.value), 's') + esc(o.text) : esc(o.text));
-      fancySelect($('#eMeth', box));
+      const rt = o => o.dataset.rate ? `<span class="fsel-r num">${o.dataset.rate}</span>` : '';
+      fancySelect($('#eCard', box), o => o.value ? cardArt(cardById(o.value), 's') + esc(o.text) + rt(o) : esc(o.text));
+      fancySelect($('#eMeth', box), o => esc(o.text) + rt(o));
+      $('#eRw', box)?.addEventListener('click', () => { rwOpen = !rwOpen; paintPay(); $('#eRw', box)?.focus(); });
       const cardFocus = () => { const sel = $('#eCard', box); (sel?.closest('.fsel')?.querySelector('.fsel-btn') || sel)?.focus(); };
-      $('#eCard', box)?.addEventListener('change', ev => { cardId = ev.target.value || null; method = null; paintPay(); cardFocus(); });
-      $('#eMeth', box)?.addEventListener('change', ev => { method = ev.target.value; });
+      $('#eCard', box)?.addEventListener('change', ev => { cardId = ev.target.value || null; method = null; picked = true; paintPay(); cardFocus(); });
+      $('#eMeth', box)?.addEventListener('change', ev => { method = ev.target.value; picked = true; paintPay(); const sel = $('#eMeth', box); (sel?.closest('.fsel')?.querySelector('.fsel-btn') || sel)?.focus(); });
     };
     // 卡片庫還沒載入完就打開的話，載入後補畫
     const offCards = watchCards(S.db, () => { if (!document.body.contains(s)) { offCards(); return; } paintPay(); }, S.coreId ? me : null);
@@ -1110,6 +1162,11 @@ function editExpense(ctx, t, e, pre = null) {
     else setTimeout(() => { if (document.activeElement?.id === 'eCurOther') { s.tabIndex = -1; s.focus({ preventScroll: true }); } }, 0); // 共用的彈出視窗會在這之後才對焦，所以晚一點再改
     if (pre?.hint) $('#eErr', s).insertAdjacentHTML('beforebegin', `<p class="tiny faint" style="margin:0">${esc(pre.hint)}</p>`);
 
+    // 金額、品名、日期、分類變了就重算回饋（停一下再算）
+    let payT = 0; const repay = () => { if (pay !== 'card') return; clearTimeout(payT); payT = setTimeout(paintPay, 250); };
+    $('#eAmt', s).addEventListener('input', repay); $('#eName', s).addEventListener('input', repay); $('#eDate', s).addEventListener('change', repay);
+    $$('[data-cat]', s).forEach(b => b.addEventListener('click', repay));
+    refreshFx(() => { if (document.body.contains(s)) paintPay(); });
     $('#eSave', s).addEventListener('click', () => {
       const err = m => { $('#eErr', s).textContent = m; toast(m); };
       const name = $('#eName', s).value.trim(); if (!name) return err('請填品名');

@@ -1,8 +1,11 @@
-// 信用卡：小夥伴共用的卡片庫（跨旅程）。每張卡的 owners 記著哪些人有這張卡（勾選框）。
-// 這一版只用來記帳時記「刷哪張卡、用什麼付款方式」和回國核對帳單；回饋規則之後再加（見〈信用卡功能規劃.md〉）
+// 信用卡：小夥伴共用的卡片庫（跨旅程）。每張卡的 owners 記著哪些人有這張卡（勾選框），
+// my.{uid} 是每個人自己的設定（結帳日、符合的條件、已登錄的活動、手動調整已用額度）。規則格式見〈信用卡功能規劃.md〉
 import { doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, serverTimestamp, arrayUnion, arrayRemove, runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { $, $$, esc, ic, toast, localGet, localSet } from './ui.js';
+import { $, $$, esc, ic, toast, localGet, localSet, copyText } from './ui.js';
 import { openSheet, closeSheet } from './plan.js';
+import { COUNTRIES, todayIn } from './places.js';
+import { PRESET_RULES } from './card-rules.js';
+import { expired, parseCardJson, diffRules, queryPrompt } from './reward.js';
 
 /* ───────── 預設卡片：沖繩那趟用過的 9 張卡（卡片庫少了就自動補上）─────────
    卡面圖片連到銀行官網（沖繩版 2026/10 整理；合庫樂活卡用袋鼠金融的圖）。讀不到時改畫手繪卡片
@@ -34,7 +37,22 @@ const SEED = [
 ].map(c => ({ ...c, foreignFee: 1.5 }));
 // 預設卡片的卡名、顏色、能不能綁 Google Pay 等以程式裡的資料為準（資料庫裡被改錯也不影響），大家不能改
 export const isPreset = id => SEED.some(c => c.id === id);
-function presetOf(id) { const p = SEED.find(c => c.id === id); if (!p) return {}; const { id: _, ...rest } = p; return rest; }
+function presetOf(id) { const p = SEED.find(c => c.id === id); if (!p) return {}; const { id: _, wallets, foreignFee, ...rest } = p; return rest; }
+// 回饋規則：資料庫有（匯入過）就用資料庫的，沒有就用內建的（沖繩版轉來的）
+function withRules(c) {
+  const p = PRESET_RULES[c.id];
+  if (!c.rules && p) return { ...c, rules: p.rules, conditions: p.conditions, sources: c.sources || p.sources, checkedAt: c.checkedAt || p.checkedAt };
+  return { ...c, rules: c.rules || [], conditions: c.conditions || [] };
+}
+// 這個人在這張卡的設定
+export const myOf = (c, uid) => c?.my?.[uid] || {};
+const today = () => todayIn('Asia/Taipei');
+// 要處理的事：還沒登錄的活動（有勾這張卡才算）、規則全部過期
+export function cardIssues(c, uid) {
+  const t = today(), me = myOf(c, uid), live = (c.rules || []).filter(r => !expired(r, t));
+  const reg = live.filter(r => r.registration && !r.registration.full && !(me.reg || []).includes(r.id) && (r.requires || []).every(q => (me.conds || []).includes(q)));
+  return { reg: reg.length, allExpired: (c.rules || []).length > 0 && !live.length };
+}
 const SWATCH = ['#111111', '#E60012', '#B8002E', '#F5A623', '#7FD1B9', '#1E5AA8', '#0F8B5F', '#7A4CC2', '#C9A227', '#8A8F98', '#E5649A', '#00A3C4'];
 
 /* ───────── 即時資料：整個卡片庫只訂閱一次 ───────── */
@@ -43,7 +61,7 @@ export function watchCards(db, fn, uid) {
   st.fns.add(fn); if (uid) st.uid = uid;
   if (!st.unsub) {
     st.unsub = onSnapshot(collection(db, 'cardLibrary'), snap => {
-      st.err = false; st.list = snap.docs.map(d => ({ id: d.id, ...d.data(), ...presetOf(d.id) })); st.fns.forEach(f => f());
+      st.err = false; st.list = snap.docs.map(d => withRules({ id: d.id, ...d.data(), ...presetOf(d.id) })); st.fns.forEach(f => f());
       if (!snap.metadata?.fromCache) seedMissing(db);
     }, e => { console.warn(e); st.err = true; st.list = st.list || []; st.fns.forEach(f => f()); });
   }
@@ -134,10 +152,11 @@ export function renderMyCards(ctx) {
   if (!pageHook) pageHook = watchCards(S.db, () => { if (location.hash === '#/me/cards' && !document.querySelector('#sheet, .dlg-bg')) renderMyCards(ctx); }, core ? me : null);
   const list = allCards(), mine = list.filter(c => (c.owners || []).includes(me)).sort(byName), rest = list.filter(c => !(c.owners || []).includes(me)).sort(byName);
   const pays = phonePays();
+  const badge = c => { const is = cardIssues(c, me), n = is.reg + (is.allExpired ? 1 : 0); return n ? `<span class="cc-warn" aria-label="${is.allExpired ? '回饋規則已過期' : ''}${is.reg ? `${is.reg} 個活動還沒登錄` : ''}">⚠ ${n}</span>` : ''; };
   const row = c => {
     const on = (c.owners || []).includes(me);
     return `<div class="cc-row"><button type="button" class="ck-box" data-own="${esc(c.id)}" role="checkbox" aria-checked="${on}" aria-label="${esc(c.name)}">${on ? ic.check : ''}</button>
-      <button type="button" class="cc-name" data-cedit="${esc(c.id)}">${cardArt(c, 'l')}<span><b>${esc(c.name)}</b>${c.bank ? `<span class="tiny faint">${esc(c.bank)}</span>` : ''}</span></button></div>`;
+      <button type="button" class="cc-name" data-cedit="${esc(c.id)}">${cardArt(c, 'l')}<span><b>${esc(c.name)}</b>${c.bank ? `<span class="tiny faint">${esc(c.bank)}</span>` : ''}</span>${on ? badge(c) : ''}</button></div>`;
   };
   $('#main').innerHTML = `<div class="wrap">${ctx.topBar(`<a class="iconbtn" href="#/me" aria-label="回個人檔案" style="margin-left:-10px">${ic.back}</a>`)}
     <h1 class="title" style="font-size:24px;margin:0">我的信用卡</h1>
@@ -148,7 +167,7 @@ export function renderMyCards(ctx) {
       : st.list == null ? '<div class="spinner" style="margin:30px auto" role="status" aria-label="載入中"></div>'
       : st.err ? `<section class="card empty"><p class="small muted" style="margin:0">讀不到卡片庫，可能是安全規則還沒更新。</p></section>`
       : '<div class="spinner" style="margin:30px auto" role="status" aria-label="載入中"></div>'}
-    ${core ? `<button class="btn full" id="ccNew">${ic.plus}新增一張卡</button>` : '<p class="tiny faint" style="margin:0;text-align:center">沒有你的卡的話，請小夥伴幫忙新增。</p>'}
+    ${core ? `<div class="grid2"><button class="btn" id="ccNew">${ic.plus}新增一張卡</button><button class="btn" id="ccImp">貼上 JSON 新增</button></div>` : '<p class="tiny faint" style="margin:0;text-align:center">沒有你的卡的話，請小夥伴幫忙新增。</p>'}
   </div>`;
   ctx.bindTop();
   $$('[data-phone]').forEach(b => b.addEventListener('click', () => {
@@ -163,23 +182,123 @@ export function renderMyCards(ctx) {
   }));
   $$('[data-cedit]').forEach(b => b.addEventListener('click', () => openCard(ctx, cardById(b.dataset.cedit), () => { if (location.hash === '#/me/cards') renderMyCards(ctx); })));
   $('#ccNew')?.addEventListener('click', () => editCard(ctx, null));
+  $('#ccImp')?.addEventListener('click', () => importCard(ctx, null));
 }
 const err = e => toast(e?.code === 'permission-denied' ? '存不進去：安全規則可能還沒更新' : '儲存失敗：' + (e?.code || e?.message));
 
-// 點一張卡：上面是自己的卡面（只存在這支手機），下面是這張卡能怎麼刷；自己新增的卡才能改卡片資料
-function openCard(ctx, c, onFace) {
-  const fs = facesOf(c), ms = methodsFor(c, false);
-  openSheet(`<div class="sheet-h"><h3 class="title">${esc(c.name)}</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+// 點一張卡：卡面、自己的設定（結帳日、符合的條件、已登錄）、回饋規則；小夥伴可以更新回饋資料
+const CYC = { statement: '每期帳單', month: '每月', quarter: '每季', campaign: '活動期間' };
+const cn = c => c === '*' ? '國外' : c === 'ALL' ? '國內外' : COUNTRIES.find(x => x.code === c)?.name || c;
+const twd = n => 'NT$' + Math.round(n).toLocaleString('en-US');
+const md2 = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+function ruleMeta(c, r) {
+  const m = (r.methods || []).includes('*') || !(r.methods || []).length ? '' : r.methods.map(x => methodLabel(c, x)).join('、');
+  return [(r.countries || []).map(cn).join('、'), r.stores?.length ? '指定店家' : '', m, r.physicalOnly ? '限實體店' : '',
+    r.threshold ? `${CYC[r.threshold.cycle]}滿 ${twd(r.threshold.amount)}` : '',
+    r.cap ? `${CYC[r.cap.cycle]}${r.cap.type === 'spend' ? '消費' : '回饋'}上限 ${twd(r.cap.amount)}` : '',
+    r.period?.end ? `到 ${md2(r.period.end)}` : ''].filter(Boolean).join('・');
+}
+export function openCard(ctx, c0, onFace) {
+  const { S } = ctx, uid = S.user.uid, core = !!S.coreId;
+  let c = c0;
+  const paint = s => {
+    c = cardById(c.id) || c;
+    const fs = facesOf(c), ms = methodsFor(c, false), owned = (c.owners || []).includes(uid), me = myOf(c, uid), t = today();
+    const live = (c.rules || []).filter(r => !expired(r, t)), old = (c.rules || []).filter(r => expired(r, t));
+    const condOk = r => (r.requires || []).every(q => (me.conds || []).includes(q));
+    const rule = r => `<div class="rl ${expired(r, t) ? 'off' : ''} ${owned && !condOk(r) ? 'dim' : ''}">
+        <details><summary><span class="rl-main"><span class="rl-name">${esc(r.name)}</span><span class="tiny faint">${esc(ruleMeta(c, r))}</span></span><b class="rl-rate num">${r.kind === 'bonus' ? '+' : ''}${r.rate}%</b></summary>
+          ${r.note || (owned && !condOk(r)) ? `<p class="tiny muted" style="margin:6px 0 0">${owned && !condOk(r) ? `要先符合：${esc((r.requires || []).map(q => c.conditions.find(x => x.id === q)?.text || q).join('、'))}。` : ''}${esc(r.note || '')}</p>` : ''}</details>
+        ${owned && r.registration && !expired(r, t) ? `<div class="rl-reg"><button type="button" class="ck-box sm" data-reg="${esc(r.id)}" role="checkbox" aria-checked="${(me.reg || []).includes(r.id)}" aria-label="${esc(r.name)} 已登錄">${(me.reg || []).includes(r.id) ? ic.check : ''}</button><span class="small">${r.registration.full ? '已額滿，有登錄到才勾' : '已登錄'}</span>${r.registration.url ? `<a class="linkbtn small" href="${esc(r.registration.url)}" target="_blank" rel="noopener">去登錄</a>` : ''}</div>` : ''}
+      </div>`;
+    s.innerHTML = `<div class="sheet-h"><h3 class="title">${esc(c.name)}</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
     <div class="cc-hero" id="cHero">${cardArt(c, 'xl')}</div>
     ${fs.length > 1 ? `<div class="field"><span>我的卡面 <span class="tiny faint">只改你自己看到的</span></span><div class="cc-faces">${fs.map((f, i) => `<button type="button" data-face="${i}" aria-pressed="${faceIdx(c) === i}">${cardArt(c, 'l', i)}<span class="tiny">${esc(f.name)}</span></button>`).join('')}</div></div>` : ''}
+    ${owned ? `<label class="field"><span>結帳日</span><select class="input" id="cStmt" aria-label="結帳日"><option value="">還沒設定（用每月 1 號到月底估算）</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${me.stmt === i + 1 ? 'selected' : ''}>每月 ${i + 1} 號</option>`).join('')}</select></label>
+      ${(c.conditions || []).length ? `<div class="field"><span>我符合的條件</span><div class="ck-list">${c.conditions.map(x => `<div class="ck"><button type="button" class="ck-box" data-cond="${esc(x.id)}" role="checkbox" aria-checked="${(me.conds || []).includes(x.id)}" aria-label="${esc(x.text)}">${(me.conds || []).includes(x.id) ? ic.check : ''}</button><span class="small" style="padding-top:12px">${esc(x.text)}</span></div>`).join('')}</div></div>` : ''}` : ''}
     <div class="field"><span>可以這樣刷</span><div class="mn-filter">${ms.map(([, l]) => `<span class="tag cc-m">${esc(l)}</span>`).join('')}</div>
       ${c.googlePay === false ? '<span class="tiny faint">不能綁 Google Pay</span>' : ''}</div>
-    ${isPreset(c.id) || !ctx.S.coreId ? '' : `<div class="sheet-acts"><button class="btn full" id="cEdit">${ic.edit}編輯卡片資料</button></div>`}`, s => {
+    <div class="field"><span>回饋規則 ${c.checkedAt ? `<span class="tiny faint">資料日期 ${esc(c.checkedAt)}</span>` : ''}</span>
+      ${live.length ? `<div class="rl-list">${live.map(rule).join('')}</div>` : `<p class="small muted" style="margin:0">${old.length ? '回饋規則都過期了，' : '還沒有回饋規則，'}${core ? '可以用下面的查詢 prompt 請 AI 查最新的。' : '請小夥伴幫忙更新。'}</p>`}
+      ${old.length && live.length ? `<details class="rl-old"><summary class="tiny faint">已過期 ${old.length} 條</summary><div class="rl-list">${old.map(rule).join('')}</div></details>` : ''}
+      ${(c.sources || []).length ? `<span class="tiny faint">來源：${c.sources.slice(0, 3).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || '連結')}</a>`).join('、')}</span>` : ''}</div>
+    ${core ? `<div class="grid2"><button class="btn" id="cPrompt">複製查詢 prompt</button><button class="btn" id="cImp">貼上 JSON 更新</button></div>` : ''}
+    ${isPreset(c.id) || !core ? '' : `<button class="btn full" id="cEdit">${ic.edit}編輯卡片資料</button>`}`;
+    bind(s);
+  };
+  const save = patch => {
+    const me = { stmt: null, conds: [], reg: [], adj: {}, ...myOf(c, uid), ...patch };
+    c.my = { ...(c.my || {}), [uid]: me }; // 先改畫面
+    updateDoc(doc(S.db, 'cardLibrary', c.id), { [`my.${uid}`]: me }).catch(err);
+  };
+  const toggle = (k, id) => { const cur = myOf(c, uid)[k] || []; save({ [k]: cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id] }); };
+  const bind = s => {
     $$('[data-face]', s).forEach(b => b.addEventListener('click', () => {
       setFace(c, +b.dataset.face); onFace?.();
       $$('[data-face]', s).forEach(y => y.setAttribute('aria-pressed', String(y === b))); $('#cHero', s).innerHTML = cardArt(c, 'xl');
     }));
+    fancySelect($('#cStmt', s));
+    $('#cStmt', s)?.addEventListener('change', e => { e.stopPropagation(); save({ stmt: +e.target.value || null }); onFace?.(); }); // 馬上存，關掉時不用問「還沒儲存」
+    $$('[data-cond]', s).forEach(b => b.addEventListener('click', () => { toggle('conds', b.dataset.cond); paint(s); $(`[data-cond="${CSS.escape(b.dataset.cond)}"]`, s)?.focus(); onFace?.(); }));
+    $$('[data-reg]', s).forEach(b => b.addEventListener('click', () => { toggle('reg', b.dataset.reg); paint(s); $(`[data-reg="${CSS.escape(b.dataset.reg)}"]`, s)?.focus(); onFace?.(); }));
     $('#cEdit', s)?.addEventListener('click', () => editCard(ctx, c));
+    $('#cPrompt', s)?.addEventListener('click', () => promptSheet(ctx, c));
+    $('#cImp', s)?.addEventListener('click', () => importCard(ctx, c));
+  };
+  openSheet('<div></div>', s => { paint(s); setTimeout(() => { if (document.activeElement?.id === 'cStmt') { s.tabIndex = -1; s.focus({ preventScroll: true }); } }, 0); });
+}
+
+// 複製給 AI 的查詢 prompt：填要去的國家，附上目前的資料
+function promptSheet(ctx, c) {
+  openSheet(`<div class="sheet-h"><h3 class="title">查詢 prompt</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+    <p class="small muted" style="margin:0">複製後貼到 Claude、ChatGPT 或其他 AI，請它查「${esc(c?.name || '這張卡')}」最新的回饋，再把它回的 JSON 貼回來。</p>
+    <label class="field"><span>要去的國家</span><input class="input" id="pCty" maxlength="60" value="${esc(localGet('promptCty') || '日本')}" placeholder="例如：日本、韓國"></label>
+    <div class="sheet-acts"><button class="btn pri" id="pCopy">複製 prompt</button></div>`, s => {
+    $('#pCopy', s).addEventListener('click', () => {
+      const cty = $('#pCty', s).value.trim() || '日本'; localSet('promptCty', cty);
+      const cur = c ? (({ id, name, bank, color, foreignFee, googlePay, applePay, wallets, conditions, rules, sources, checkedAt }) => ({ id, name, bank, color, foreignFee, googlePay, applePay, wallets, conditions, rules, sources, checkedAt }))(c) : null;
+      copyText(queryPrompt(c, cty, today(), cur)); closeSheet();
+    });
+  });
+}
+
+// 貼上 AI 回的 JSON：先檢查、顯示差異，確定後更新（c 是 null 時新增一張卡）
+function importCard(ctx, c) {
+  const { S } = ctx, me = S.user.uid;
+  let parsed = null;
+  openSheet(`<div class="sheet-h"><h3 class="title">${c ? `更新「${esc(c.name)}」` : '貼上 JSON 新增卡片'}</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+    <label class="field"><span>AI 回的 JSON（整段貼上也可以）</span><textarea class="input" id="iTxt" rows="8" style="font-family:monospace;font-size:13px"></textarea></label>
+    <div id="iRes"></div>
+    <div class="sheet-acts"><button class="btn" id="iChk">檢查</button><button class="btn pri" id="iOk" disabled>${c ? '確定更新' : '確定新增'}</button></div>`, s => {
+    const res = $('#iRes', s), ok = $('#iOk', s);
+    $('#iTxt', s).addEventListener('input', () => { parsed = null; ok.disabled = true; res.innerHTML = ''; });
+    $('#iChk', s).addEventListener('click', () => {
+      const r = parseCardJson($('#iTxt', s).value);
+      if (r.errors.length) { parsed = null; ok.disabled = true; res.innerHTML = `<div class="small" style="color:var(--danger)">${r.errors.map(esc).join('<br>')}</div>`; return; }
+      parsed = r.card;
+      const dup = !c && allCards().find(x => x.name === parsed.name || x.id === parsed.id);
+      const d = diffRules(c?.rules || [], parsed.rules), t = today(), live = parsed.rules.filter(x => !expired(x, t)).length;
+      res.innerHTML = `<div class="card" style="gap:4px"><b>${esc(parsed.name)}</b><span class="small">${c ? `新增 ${d.add} 條、修改 ${d.change} 條、刪除 ${d.del} 條規則` : `${parsed.rules.length} 條規則`}${live < parsed.rules.length ? `（其中 ${parsed.rules.length - live} 條已過期）` : ''}</span>
+        ${c && parsed.name !== c.name && isPreset(c.id) ? '<span class="tiny faint">預設卡的卡名、顏色不會改</span>' : ''}
+        ${dup ? `<span class="small" style="color:var(--danger)">卡片庫已經有「${esc(dup.name)}」了，請到那張卡按「貼上 JSON 更新」</span>` : ''}</div>`;
+      ok.disabled = !!dup;
+    });
+    ok.addEventListener('click', async () => {
+      if (!parsed) return;
+      const p = parsed, data = { rules: p.rules, conditions: p.conditions || [], sources: p.sources || [], checkedAt: p.checkedAt || today(), updatedBy: me, updatedAt: serverTimestamp() };
+      if (Array.isArray(p.wallets)) data.wallets = p.wallets.filter(w => w?.id && w?.name).slice(0, 10);
+      if (typeof p.foreignFee === 'number') data.foreignFee = p.foreignFee;
+      if (Array.isArray(p.images)) data.images = p.images.filter(x => x?.url).slice(0, 6);
+      if (!c || !isPreset(c.id)) Object.assign(data, { name: p.name.trim().slice(0, 40), bank: String(p.bank || '').slice(0, 20), color: /^#[0-9A-Fa-f]{6}$/.test(p.color || '') ? p.color : '#8A8F98', googlePay: p.googlePay !== false, applePay: p.applePay !== false });
+      try {
+        if (c) await updateDoc(doc(S.db, 'cardLibrary', c.id), data);
+        else {
+          const id = /^[a-z0-9-]{3,40}$/.test(p.id || '') && !cardById(p.id) ? p.id : null;
+          await setDoc(id ? doc(S.db, 'cardLibrary', id) : doc(collection(S.db, 'cardLibrary')), { foreignFee: 1.5, wallets: [], ...data, owners: [me], createdBy: me, createdAt: serverTimestamp() });
+        }
+        closeSheet(); toast(c ? '已更新回饋資料' : '已新增，也幫你勾起來了');
+      } catch (e) { err(e); }
+    });
   });
 }
 
