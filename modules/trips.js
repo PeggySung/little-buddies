@@ -37,7 +37,7 @@ export function ensureTrips(ctx, onChange) {
   if (tripsUnsub && tripsUnsub.uid === S.user.uid) return;
   stopTrips();
   const q = query(collection(S.db, 'trips'), where('memberUids', 'array-contains', S.user.uid));
-  const u = onSnapshot(q, snap => { S.trips = snap.docs.map(d => ({ id: d.id, ...d.data() })); onChange(); },
+  const u = onSnapshot(q, snap => { S.trips = snap.docs.map(d => ({ id: d.id, ...d.data() })); onChange(); syncMyFp(ctx); },
     e => { console.error(e); toast('讀取旅程失敗：' + (e?.code || e?.message)); });
   tripsUnsub = Object.assign(() => u(), { uid: S.user.uid });
 }
@@ -67,7 +67,7 @@ export function makeSync(ctx) {
     const trips = S.trips || [];
     await Promise.all(trips.filter(t => (t.memberUids || []).includes(uid)).map(t => {
       const old = t.members?.[uid] || {};
-      const entry = withPeerColor({ ...memberEntry(S.profile, old.role || 'member'), joinedAt: old.joinedAt || Date.now() }, t, uid);
+      const entry = withPeerColor({ ...memberEntry(S.profile, old.role || 'member'), joinedAt: old.joinedAt || Date.now(), ...(old.fp ? { fp: old.fp } : {}) }, t, uid);
       return updateDoc(doc(S.db, 'trips', t.id), { [`members.${uid}`]: entry, updatedAt: serverTimestamp() });
     }));
   };
@@ -171,6 +171,34 @@ function fpData(S, fp) {
   });
   return { countries: [...countries.values()], regions: [...regions.values()], people: [...people.values()].sort((a, b) => b.trips.length - a.trips.length || byStart(a.trips[0], b.trips[0])) };
 }
+/* ───────── 足跡累計：別人也看得到的數字 ─────────
+   每個人只讀得到自己參加的旅程，所以算不出別人的足跡。改成每個人把自己的足跡數字（國家、趟旅程、郵戳）
+   放進自己參加的每一趟旅程的成員資料（fp），一起旅行的人點頭像就看得到；只有數字，不會透露去了哪裡。
+   數字跟首頁「我的足跡」算法一樣，自己打開 app 時才會更新。 */
+function myFpCounts(S) {
+  const fp = footprints(S);
+  return { trip: fp.length, country: fpData(S, fp).countries.length, stamp: fp.reduce((n, t) => n + tripPlaces(t).length, 0) };
+}
+const fpTried = new Set(); // 同一趟同一組數字只試一次（例如安全規則還沒發布，不要一直重試）
+let fpTimer = null;
+export function syncMyFp(ctx) {
+  clearTimeout(fpTimer);
+  fpTimer = setTimeout(() => {
+    const { S } = ctx;
+    if (!S.user || !S.trips) return;
+    const uid = S.user.uid;
+    const c = myFpCounts(S);
+    S.trips.forEach(t => {
+      const o = t.members?.[uid]; if (!o) return;
+      if (o.fp && o.fp.trip === c.trip && o.fp.country === c.country && o.fp.stamp === c.stamp) return;
+      const key = t.id + ':' + c.trip + '/' + c.country + '/' + c.stamp;
+      if (fpTried.has(key)) return;
+      fpTried.add(key);
+      updateDoc(doc(S.db, 'trips', t.id), { [`members.${uid}.fp`]: { ...c, at: Date.now() } })
+        .catch(e => console.warn('更新足跡數字失敗', t.id, e?.code || e));
+    });
+  }, 1500);
+}
 // 三個分頁：國家（國家＋地區的展開卡片）、趟旅程（旅程列表）、位旅伴
 const FP_TABS = [['country', '國家', 'country'], ['trip', '趟旅程', 'trip'], ['buddy', '位旅伴', 'buddy']];
 function fpStats(d, fp, on = null) {
@@ -220,6 +248,7 @@ export function renderHome(ctx) {
     $('#joinByCode')?.addEventListener('click', joinSheet);
   };
   draw();
+  syncMyFp(ctx);
 }
 // 手動輸入邀請碼：可以只打 6 碼，也可以貼整個邀請連結
 function joinSheet() {
@@ -616,10 +645,10 @@ export function renderTrip(ctx, id) {
       </section>
       <section class="card">
         <div class="row" style="justify-content:space-between"><h2 class="title" style="font-size:17px">成員</h2><span class="small faint">${ms.length} 人</span></div>
-        ${ms.map(([k, m]) => `<div class="row">${avatarHTML(m)}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+        ${ms.map(([k, m]) => `<div class="row"><button type="button" class="mrow" data-who="${esc(k)}" aria-label="看${esc(m.nickname)}的足跡">${avatarHTML(m)}<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
             <b>${esc(m.nickname)}${k === uid ? '<span class="small faint">（你）</span>' : ''}</b>
-            <span class="tiny faint">${[m.role === 'owner' ? '建立者' : '', m.coreId ? '小夥伴' : '旅伴', m.driver ? '會開車' : '', m.colorAdjusted ? '這趟顏色有微調' : ''].filter(Boolean).join('・')}</span>
-          </div>${owner && k !== uid ? `<button type="button" class="btn sm" data-kick="${esc(k)}" aria-label="把${esc(m.nickname)}移出這趟旅程">移出</button>` : ''}</div>`).join('')}
+            <span class="tiny faint">${memberTags(m)}</span>
+          </span><span class="trip-go" aria-hidden="true">${ic.chev}</span></button>${owner && k !== uid ? `<button type="button" class="btn sm" data-kick="${esc(k)}" aria-label="把${esc(m.nickname)}移出這趟旅程">移出</button>` : ''}</div>`).join('')}
         ${ms.length === 1 ? '<p class="tiny faint" style="margin:0">目前只有你一個人，就是獨旅。邀請旅伴加入後，記帳會自動出現分攤和結算。</p>' : ''}
       </section>
       ${owner ? `<section class="card">
@@ -648,6 +677,7 @@ export function renderTrip(ctx, id) {
     });
     $('#leaveTrip')?.addEventListener('click', () => leaveSheet(ctx, t, active));
     $$('[data-kick]').forEach(b => b.addEventListener('click', () => kickSheet(ctx, t, b.dataset.kick, active)));
+    $$('[data-who]').forEach(b => b.addEventListener('click', () => memberSheet(ctx, t, b.dataset.who)));
     $$('[data-share]').forEach(b => b.addEventListener('click', () => shareInvite(t, b.dataset.share, base)));
     bindHelp(document, { invite: ['邀請連結', `<ul><li>每趟旅程只有<b>一組</b>邀請碼，大家都用同一個連結加入。</li>
       <li>連結 ${INVITE_DAYS} 天後失效。</li><li>不想再讓人加入，就按「停用」。</li>
@@ -666,6 +696,38 @@ export function renderTrip(ctx, id) {
       snap => { invites = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.expiresAt?.toMillis?.() || 0) - (a.expiresAt?.toMillis?.() || 0)); renderTrip.cache = { id, invites }; draw(); },
       () => { invites = []; draw(); }));
   }
+}
+const memberTags = m => [m.role === 'owner' ? '建立者' : '', m.coreId ? '小夥伴' : '旅伴', m.driver ? '會開車' : '', m.colorAdjusted ? '這趟顏色有微調' : ''].filter(Boolean).join('・');
+// 點成員：看對方的足跡累計、跟你一起旅行過幾趟（點自己就看自己的足跡）
+function memberSheet(ctx, t, k) {
+  const { S } = ctx;
+  const uid = S.user.uid;
+  const m = t.members?.[k]; if (!m) return;
+  const me = k === uid;
+  const name = esc(m.nickname);
+  // 對方的足跡數字：每一趟裡都存了一份，取最新的
+  const f = me ? myFpCounts(S) : (S.trips || []).map(x => x.members?.[k]?.fp).filter(Boolean).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+  const stats = f ? `<div class="stats three">${[[f.country, '國家'], [f.trip, '趟旅程'], [f.stamp, '枚郵戳']].map(([n, l]) =>
+      `<div><b class="num">${n}</b><span class="tiny faint">${l}</span></div>`).join('')}</div>`
+    : `<p class="small muted" style="margin:0">${name}還沒更新足跡。等${name}下次打開 app，這裡就會出現去過幾個國家、幾趟旅程。</p>`;
+  let together = '';
+  if (!me) {
+    const both = (S.trips || []).filter(x => (x.memberUids || []).includes(uid) && (x.memberUids || []).includes(k));
+    const went = both.filter(x => tripStatus(x) !== 'plan'), plan = both.filter(x => tripStatus(x) === 'plan');
+    together = `<section class="card">
+      <div class="row" style="justify-content:space-between"><h4 class="title" style="font-size:16px;margin:0">跟你一起旅行</h4>
+        <span class="small">${went.length ? `<b class="num" style="font-size:20px">${went.length}</b> 趟` : '還沒一起出發過'}</span></div>
+      ${went.length ? tripLines(went) : ''}
+      ${plan.length ? `<span class="tiny faint">一起規劃中・${plan.length} 趟</span>${tripLines(plan)}` : ''}
+    </section>`;
+  }
+  openSheet(`${sheetHead(me ? '我的足跡' : `${name}的足跡`)}
+    <div class="row">${avatarHTML(m, 'lg')}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+      <b style="font-size:18px">${name}</b><span class="tiny faint">${memberTags(m)}</span></div></div>
+    <section class="card">${stats}
+      ${me ? `<a class="btn full" href="#/footprints">看我的足跡明細</a>` : f ? `<p class="tiny faint" style="margin:0">包含你沒參加的旅程，只算已經出發的。數字在${name}打開 app 時更新。</p>` : ''}
+    </section>
+    ${together}`);
 }
 const fmtDate = ts => { const d = ts?.toDate?.(); return d ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : ''; };
 

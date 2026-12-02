@@ -319,6 +319,10 @@ div.sh-main { cursor: default; }
 .fp-stats > a.on .faint { color: var(--sel-ink); }
 .fp-stats > a:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 0; }
 .fp-item { gap: 10px; }
+/* 旅程資訊的成員列：可以點，打開對方的足跡 */
+.mrow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; margin: -6px -8px; padding: 6px 8px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mrow:active { background: var(--sunk); }
+.mrow:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 0; }
 /* 足跡：國家卡片（細邊框、輕陰影、可展開） */
 .fp-country { background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 1px 2px rgba(36,50,74,.05), 0 3px 10px rgba(36,50,74,.05); overflow: hidden; }
 .fp-c-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 16px; background: none; border: 0; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
