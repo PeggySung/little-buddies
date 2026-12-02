@@ -224,7 +224,14 @@ export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
     if (pts.size) { snap(); tap = null; return; }
-    if (tap && e.type === 'pointerup' && Date.now() - tap.t < 500) onTap(tap.el);
+    if (tap && e.type === 'pointerup' && Date.now() - tap.t < 500) {
+      // 手機上手指放開後，瀏覽器還會補一個 click：那時資訊卡已經打開，click 會落在卡片外面（或卡片的按鈕上）把它關掉
+      // 所以把緊接著的那一個 click 吃掉
+      const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', eat, { capture: true }), 600);
+      onTap(tap.el);
+    }
     tap = null;
   };
   view.addEventListener('pointerup', up);

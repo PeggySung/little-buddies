@@ -17,8 +17,8 @@ import { loadMap, mountWorldMap, countryByName, countryName } from './worldmap.j
 
 export const APP_VERSION = 'v0.6';
 const OTHER = 'OT';
-// 旅程裡的分頁（資訊、行程…）是同一層，左上角放回首頁的 logo；點進去的細項頁才用「上一頁」箭頭
-const homeBtn = `<a class="iconbtn home-btn" href="#/" aria-label="回首頁（旅程列表）" style="margin-left:-6px"><img src="img/icon-192.png" alt="" width="32" height="32"></a>`; // 清單以外的國家
+// 旅程裡的左上角：叉叉，關掉這趟旅程回到旅程列表
+const homeBtn = `<a class="iconbtn close-trip" href="#/" aria-label="關閉這趟旅程" style="margin-left:-10px"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></a>`;
 const INVITE_DAYS = 7;
 
 /* ───────── 訂閱管理：換頁時取消上一頁的即時更新 ───────── */
