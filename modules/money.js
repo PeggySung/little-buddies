@@ -5,7 +5,7 @@ import { $, $$, esc, ic, toast, localGet, localSet, copyText, tabFrom, tabSlide,
 import { avatarHTML } from './profile.js';
 import { openSheet, closeSheet, kindIcon } from './plan.js';
 import { CUR_NAME, CURRENCIES, todayIn } from './places.js';
-import { watchCards, cardsLoaded, cardById, cardsOwnedBy, shortName, cardArt, methodsFor, methodLabel } from './cards.js';
+import { watchCards, cardsLoaded, cardById, cardsOwnedBy, shortName, cardArt, methodsFor, methodLabel, fancySelect } from './cards.js';
 
 /* ───────── 幣別與金額（內部一律用「分」＝ 金額 × 100 的整數）───────── */
 // 沒有小數的幣別：平均分攤時以 1 元為單位，不會出現 ¥333.34
@@ -1047,10 +1047,13 @@ function editExpense(ctx, t, e, pre = null) {
         ${pay !== 'card' ? '' : !u ? '<span class="tiny faint">好幾個人一起付時，不記是哪張卡</span>' : !cardsLoaded() ? ''
           : !opts.length ? `<span class="tiny faint">${u === me ? '你' : esc(nm(t, u))}還沒勾選有哪些卡（個人檔案 › 我的信用卡）</span>`
           : `<div class="cc-sel">${c ? cardArt(c) : ''}
-              <select class="input" id="eCard" aria-label="哪張卡"><option value="" ${c ? '' : 'selected'}>選哪張卡…</option>${opts.map(x => `<option value="${esc(x.id)}" ${x.id === cardId ? 'selected' : ''}>${esc(shortName(x))}</option>`).join('')}</select>
+              <select class="input" id="eCard" aria-label="哪張卡"><option value="" disabled hidden ${c ? '' : 'selected'}>選哪張卡…</option>${opts.map(x => `<option value="${esc(x.id)}" ${x.id === cardId ? 'selected' : ''}>${esc(shortName(x))}</option>`).join('')}</select>
               ${c ? `<select class="input" id="eMeth" aria-label="怎麼刷">${ms.map(([k, l]) => `<option value="${esc(k)}" ${k === method ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>` : ''}</div>`}`;
       $$('[data-pay]', box).forEach(b => b.addEventListener('click', () => { pay = b.dataset.pay; paintPay(); }));
-      $('#eCard', box)?.addEventListener('change', ev => { cardId = ev.target.value || null; method = null; paintPay(); $('#eCard', box)?.focus(); });
+      fancySelect($('#eCard', box), o => o.value ? cardArt(cardById(o.value), 's') + esc(o.text) : esc(o.text));
+      fancySelect($('#eMeth', box));
+      const cardFocus = () => { const sel = $('#eCard', box); (sel?.closest('.fsel')?.querySelector('.fsel-btn') || sel)?.focus(); };
+      $('#eCard', box)?.addEventListener('change', ev => { cardId = ev.target.value || null; method = null; paintPay(); cardFocus(); });
       $('#eMeth', box)?.addEventListener('change', ev => { method = ev.target.value; });
     };
     // 卡片庫還沒載入完就打開的話，載入後補畫

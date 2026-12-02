@@ -212,3 +212,39 @@ function editCard(ctx, c) {
     });
   });
 }
+
+/* ───────── 下拉選單：電腦上換成自己畫的選單（瀏覽器預設的太醜）；手機用系統內建的 ─────────
+   原本的 <select> 留著當資料來源，選了會照常觸發 change */
+export function fancySelect(sel, optHTML = o => esc(o.text), btnHTML = o => esc(o.text)) {
+  if (!sel || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const wrap = document.createElement('div'); wrap.className = 'fsel';
+  sel.before(wrap); wrap.appendChild(sel);
+  sel.classList.add('fsel-native'); sel.tabIndex = -1; sel.setAttribute('aria-hidden', 'true');
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'input fsel-btn'; btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
+  btn.setAttribute('aria-label', sel.getAttribute('aria-label') || '');
+  wrap.appendChild(btn);
+  const paint = () => { const o = sel.selectedOptions[0]; btn.innerHTML = `<span class="fsel-v ${!o || o.disabled ? 'ph' : ''}">${o ? btnHTML(o) : ''}</span>${ic.down}`; };
+  let list = null;
+  const outside = e => { if (!wrap.contains(e.target)) close(); };
+  function close() { list?.remove(); list = null; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', outside, true); }
+  const pick = v => { close(); btn.focus(); if (sel.value === v) return; sel.value = v; paint(); sel.dispatchEvent(new Event('change', { bubbles: true })); };
+  const open = () => {
+    list = document.createElement('div'); list.className = 'fsel-list'; list.setAttribute('role', 'listbox');
+    list.innerHTML = [...sel.options].filter(o => !o.disabled).map(o => `<button type="button" role="option" data-v="${esc(o.value)}" aria-selected="${o.selected}">${optHTML(o)}</button>`).join('');
+    wrap.appendChild(list); btn.setAttribute('aria-expanded', 'true');
+    list.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => pick(b.dataset.v)));
+    (list.querySelector('[aria-selected="true"]') || list.firstElementChild)?.focus();
+    document.addEventListener('pointerdown', outside, true);
+  };
+  btn.addEventListener('click', () => list ? close() : open());
+  wrap.addEventListener('keydown', e => {
+    if (!list) return;
+    const bs = [...list.querySelectorAll('[data-v]')], i = bs.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); bs[Math.min(i + 1, bs.length - 1)]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); bs[Math.max(i - 1, 0)]?.focus(); }
+    else if (e.key === 'Tab') close();
+  });
+  paint();
+}
