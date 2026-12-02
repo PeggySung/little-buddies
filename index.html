@@ -430,7 +430,9 @@ div.sh-main { cursor: default; }
 .wm-pin circle { fill: var(--card); stroke: var(--stamp); stroke-width: 2px; }
 .wm-pin.cl circle { fill: var(--stamp); stroke: var(--card); }
 .wm-pin.cl text { fill: #fff; font-size: 12px; font-weight: 800; text-anchor: middle; font-family: inherit; }
-.wm-pin:hover circle { stroke-width: 3px; }
+.wm-pin > circle { transition: fill .15s, stroke-width .15s; }
+.wm-pin:hover > circle { stroke-width: 3.5px; fill: color-mix(in srgb, var(--stamp) 16%, var(--card)); } /* 只有外圈變粗、底色變淡橘，裡面的圖示不變 */
+.wm-pin.cl:hover > circle { fill: color-mix(in srgb, var(--stamp) 82%, #000); }
 [data-theme="dark"] .wm-pin.cl text { fill: var(--card); }
 /* 目前位置 */
 .wm-me { pointer-events: none; }
@@ -444,8 +446,16 @@ div.sh-main { cursor: default; }
 .wm-dot.lit2 { fill: var(--stamp); }
 .wm-hit { fill: transparent; }
 .wm-zoom { position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
-.wm-zoom .iconbtn { width: 38px; height: 38px; border-radius: 12px; background: var(--card); border: 1.5px solid var(--line); box-shadow: 0 1px 3px rgba(36,50,74,.12); color: var(--ink2); }
-.wm-zoom svg { width: 18px; height: 18px; }
+.wm-zoom .iconbtn, .wm-fs { width: 38px; height: 38px; border-radius: 12px; background: var(--card); border: 1.5px solid var(--line); box-shadow: 0 1px 3px rgba(36,50,74,.12); color: var(--ink2); }
+.wm-zoom svg, .wm-fs svg { width: 18px; height: 18px; }
+/* 全螢幕：按鈕在右上角；打開後地圖蓋滿整個畫面（底下的頁面不能捲） */
+.wm-fs { position: absolute; top: 8px; right: 8px; z-index: 1; }
+.wm.wm-full { position: fixed; inset: 0; z-index: 45; gap: 0; background: var(--map-sea); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.wm.wm-full .wm-view { flex: 1; min-height: 0; aspect-ratio: auto; max-height: none; border-radius: 0; }
+.wm.wm-full .wm-src { display: none; }
+.wm.wm-full .wm-zoom { bottom: 16px; right: 12px; }
+.wm.wm-full .wm-fs { top: 12px; right: 12px; }
+html.wm-lock, html.wm-lock body { overflow: hidden; }
 .wm-src { margin: 0; font-size: 10px; line-height: 1.4; }
 .wm-sum { margin: -4px 4px 0; }
 .wm-miss { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--acc-soft); margin-top: 10px; }

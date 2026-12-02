@@ -4,6 +4,10 @@ import { $, esc, ic, toast } from './ui.js';
 import { norm, hasRegions } from './regions.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
+// 全螢幕按鈕：四個角往外（進入）、往內（離開）
+const fsSvg = d => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const FS_IN = fsSvg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>');
+const FS_OUT = fsSvg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>');
 let MAP = null, loading = null;
 export function loadMap() {
   if (MAP) return Promise.resolve(MAP);
@@ -48,6 +52,7 @@ export function mountWorldMap(host, { lit, onRegion, onPin, onCluster, label }) 
   host.innerHTML = `<div class="wm">
     <div class="wm-view" role="application" aria-label="世界地圖，可以兩指縮放、拖曳，點一下看去過的旅程">
       <svg class="wm-svg" aria-hidden="true"><g class="wm-g"></g></svg>
+      <button type="button" class="iconbtn wm-fs" aria-label="全螢幕看地圖" aria-pressed="false">${FS_IN}</button>
       <div class="wm-tip" hidden></div>
       <div class="wm-zoom"><button type="button" class="iconbtn wm-loc" aria-label="我現在在哪裡"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg></button><button type="button" class="iconbtn" data-z="2" aria-label="放大">${ic.plus}</button><button type="button" class="iconbtn" data-z="0.5" aria-label="縮小"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg></button></div>
     </div>
@@ -187,7 +192,7 @@ export function mountWorldMap(host, { lit, onRegion, onPin, onCluster, label }) 
     base = { k, tx, ty, c, d };
   };
   view.addEventListener('pointerdown', e => {
-    if (e.target.closest('.wm-zoom') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.target.closest('.wm-zoom,.wm-fs') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     cancelAnimationFrame(anim);
     view.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, local(e));
@@ -245,7 +250,7 @@ export function mountWorldMap(host, { lit, onRegion, onPin, onCluster, label }) 
   view.addEventListener('pointercancel', up);
   view.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hover(null); });
   view.addEventListener('wheel', e => { e.preventDefault(); cancelAnimationFrame(anim); const [x, y] = local(e); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), x, y); apply(); }, { passive: false });
-  view.addEventListener('dblclick', e => { if (e.target.closest('.wm-zoom')) return; const [x, y] = local(e); const cx = (x - tx) / k, cy = (y - ty) / k; animateTo(Math.min(kMax() / k0, k / k0 * 2.5), cx, cy, 320); });
+  view.addEventListener('dblclick', e => { if (e.target.closest('.wm-zoom,.wm-fs')) return; const [x, y] = local(e); const cx = (x - tx) / k, cy = (y - ty) / k; animateTo(Math.min(kMax() / k0, k / k0 * 2.5), cx, cy, 320); });
   host.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', () => animateTo(Math.min(kMax() / k0, Math.max(1, k / k0 * +b.dataset.z)), (cw / 2 - tx) / k, (ch / 2 - ty) / k, 280)));
   // 定位：按了才問瀏覽器要位置；之前已經允許過的話，一打開就把點放上去（不移動地圖）
   const showMe = (pos, fly) => {
@@ -266,6 +271,35 @@ export function mountWorldMap(host, { lit, onRegion, onPin, onCluster, label }) 
   else navigator.permissions?.query({ name: 'geolocation' }).then(st => {
     if (st.state === 'granted') navigator.geolocation.getCurrentPosition(p => host.isConnected && showMe(p, false), () => {}, { maximumAge: 300000, timeout: 10000 });
   }).catch(() => {});
+
+  // ── 全螢幕：把地圖搬到整個畫面上（手機上看得比較清楚）。手機的「返回」也是離開全螢幕 ──
+  const wmEl = $('.wm', host), fsBtn = $('.wm-fs', host);
+  let full = false, ph = null, fsHist = false;
+  const onPop = () => setFull(false, true);
+  const onHash = () => setFull(false, true); // 換頁（例如打開那天的行程）：直接離開，不要再按一次返回
+  const onKey = e => { if (e.key === 'Escape' && !document.querySelector('#sheet, .dlg-bg')) setFull(false); };
+  function setFull(on, viaNav = false) {
+    if (on === full) return;
+    full = on;
+    if (on) {
+      ph = document.createComment('wm');
+      wmEl.before(ph); document.body.appendChild(wmEl);
+      wmEl.classList.add('wm-full'); document.documentElement.classList.add('wm-lock');
+      history.pushState({ wmFull: 1 }, ''); fsHist = true;
+      addEventListener('popstate', onPop); addEventListener('hashchange', onHash); addEventListener('keydown', onKey);
+    } else {
+      removeEventListener('popstate', onPop); removeEventListener('hashchange', onHash); removeEventListener('keydown', onKey);
+      wmEl.classList.remove('wm-full'); document.documentElement.classList.remove('wm-lock');
+      if (ph?.isConnected) ph.replaceWith(wmEl); else wmEl.remove(); // 頁面已經重畫過：舊的地圖直接拿掉
+      ph = null;
+      if (fsHist && !viaNav) history.back(); // 用按鈕離開：把進入時多加的那一頁拿掉
+      fsHist = false;
+    }
+    fsBtn.innerHTML = on ? FS_OUT : FS_IN;
+    fsBtn.setAttribute('aria-label', on ? '離開全螢幕' : '全螢幕看地圖');
+    fsBtn.setAttribute('aria-pressed', on);
+  }
+  fsBtn.addEventListener('click', () => setFull(!full));
 
   let sel = null;
   const select = id => { sel?.classList.remove('sel'); sel = id ? g.querySelector(`path[data-id="${id}"]`) : null; if (sel) { sel.classList.add('sel'); g.insertBefore(sel, dots); } };

@@ -465,7 +465,8 @@ export function renderFootprints(ctx, tab) {
         ${tripLines(x.trips)}</section>`).join('')
       : '<section class="card empty"><p class="small muted" style="margin:0">目前都是獨旅，還沒有跟別人一起出去過。</p></section>';
   }
-  $('#main').innerHTML = `<div class="wrap">${ctx.topBar(`<a class="iconbtn" href="#/" aria-label="回首頁" style="margin-left:-10px">${ic.back}</a>`)}
+  const ret = ctx.fpReturn?.() || ''; // 從旅程的小卡進來：返回那趟旅程
+  $('#main').innerHTML = `<div class="wrap">${ctx.topBar(`<a class="iconbtn" href="#/${esc(ret)}" aria-label="${ret ? '回到旅程' : '回首頁'}" style="margin-left:-10px">${ic.back}</a>`)}
     <h1 class="title" style="font-size:25px">我的足跡</h1>
     <section class="card fp-stats-card">${fpStats(d, fp, tab)}</section>
     ${body}
@@ -745,9 +746,10 @@ function memberSheet(ctx, t, k) {
     <div class="row">${avatarHTML(m, 'lg')}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
       <b style="font-size:18px">${name}</b><span class="tiny faint">${memberTags(m)}</span></div></div>
     <section class="card">${stats}
-      ${me ? `<a class="btn full" href="#/footprints">看我的足跡明細</a>` : ''}
+      ${me ? `<a class="btn full" href="#/footprints" id="msFp">看我的足跡明細</a>` : ''}
     </section>
     ${together}`, sh => {
+    $('#msFp', sh)?.addEventListener('click', () => ctx.setFpReturn?.());
     $('#msMore', sh)?.addEventListener('click', e => {
       const b = e.currentTarget, open = b.getAttribute('aria-expanded') !== 'true';
       $('#msAll', sh).hidden = !open; b.setAttribute('aria-expanded', open);

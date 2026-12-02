@@ -1,6 +1,6 @@
 // 個人檔案：第一次登入的設定、代表色測驗、個人檔案頁、編輯
 import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { $, $$, esc, ic, toast, isDark } from './ui.js';
+import { $, $$, esc, ic, toast, isDark, helpBtn, bindHelp } from './ui.js';
 import { BG_MODES, bgMode, setBgMode } from './weather.js';
 import { CORE, coreById, QUIZ, FAMILIES, quizColor, soft, isAllowedGuestColor } from './color.js';
 
@@ -59,7 +59,7 @@ function formHTML(f, core, user) {
   </label>
   <div class="field"><span id="lblDrive">會開車嗎？</span>
     <div class="seg" role="group" aria-labelledby="lblDrive">
-      <button type="button" data-drive="1" aria-pressed="${f.driver === true}">${ic.car}會開車</button>
+      <button type="button" data-drive="1" aria-pressed="${f.driver === true}">${ic.wheel}會開車</button>
       <button type="button" data-drive="0" aria-pressed="${f.driver === false}">不開車</button>
     </div>
   </div>
@@ -321,9 +321,9 @@ export function renderProfile(ctx) {
     <section class="card" style="gap:4px">
       <div class="list-row"><span class="k">${ic.passport}護照英文名</span><span class="num" style="font-weight:700">${esc(p.passportName || '未填')}</span></div>
       <div class="dash"></div>
-      <div class="list-row"><span class="k">${ic.car}開車</span><span>${p.driver ? '會開車' : '不開車'}</span></div>
+      <div class="list-row"><span class="k">${ic.wheel}開車</span><span>${p.driver ? '會開車' : '不開車'}</span></div>
       <div class="dash"></div>
-      <div class="list-row"><span class="k">${ic.image}身分</span><span>${core ? '小夥伴（可以開旅程）' : '旅伴'}</span></div>
+      <div class="list-row"><span class="k">${ic.idcard}身分</span><span style="flex:1">${core ? '小夥伴' : '旅伴'}</span>${helpBtn('role', '身分說明')}</div>
     </section>
     <section class="card" style="gap:10px">
       <div class="list-row"><span class="k">${ic.sun}背景天氣動畫</span><span class="tiny faint">只影響這支手機</span></div>
@@ -339,6 +339,12 @@ export function renderProfile(ctx) {
   </div>`;
   ctx.bindTop();
   $('#logout').addEventListener('click', () => ctx.signOut());
+  bindHelp(document, { role: ['身分', `<div class="wxhelp-list">
+      <div><b>小夥伴</b><span class="small">固定的 ${CORE.length} 位：${esc(CORE.map(c => c.name).join('、'))}。可以<b>開新旅程</b>。代表色是固定的。</span></div>
+      <div><b>旅伴</b><span class="small">收到邀請連結加入的朋友。不能開新旅程，但可以加入小夥伴開的旅程。代表色用測驗找出來，可以重做。</span></div>
+      <div><b>建立者</b><span class="small">開這趟旅程的小夥伴，在這趟多了：編輯旅程設定、產生或停用邀請連結、移出成員、刪除旅程。要退出時，先把建立者交給這趟的另一位小夥伴。</span></div>
+    </div>
+    <p style="margin:0">在同一趟旅程裡，不管哪種身分，行程、交通住宿、清單、記帳都一樣可以看、可以改，也都可以自己退出旅程。</p>`] });
   $('#wxMode').addEventListener('click', e => {
     const b = e.target.closest('button[data-v]'); if (!b) return;
     setBgMode(b.dataset.v);

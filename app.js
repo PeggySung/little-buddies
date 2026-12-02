@@ -121,6 +121,8 @@ let lastRoute = null;
 // 打開旅程之前在看哪一頁、捲到哪裡：旅程左上角的叉叉回到那一頁，並捲回原本的位置
 const isTripRoute = r => /^trip\//.test(r || '');
 let backRoute = null, backScroll = 0, restoreScroll = null;
+// 從旅程裡自己的小卡打開「我的足跡」：足跡頁的返回要回到那趟旅程，那趟旅程的叉叉也維持原本要回去的地方
+let fpReturn = null;
 function render(keep = false) {
   if (!S.user) return;
   if (!S.profile) return renderOnboarding(ctx);
@@ -128,7 +130,9 @@ function render(keep = false) {
   // 天氣背景：只在旅程頁（編輯旅程除外）依那趟旅程的當地天氣顯示
   { const tm = route.match(/^trip\/([\w-]+)/); setWxTrip(tm && !route.endsWith('/edit') ? (S.trips || []).find(x => x.id === tm[1]) : null); }
   if (route !== lastRoute && !keep) {
-    if (isTripRoute(route) && !isTripRoute(lastRoute)) { backRoute = lastRoute && !/^join\//.test(lastRoute) ? lastRoute : ''; backScroll = window.scrollY; setTripBack(backRoute); }
+    if (route === '') fpReturn = null;
+    if (fpReturn && route === fpReturn.route && /^footprints/.test(lastRoute || '')) { backRoute = fpReturn.back; setTripBack(backRoute); restoreScroll = fpReturn.scroll; fpReturn = null; }
+    else if (isTripRoute(route) && !isTripRoute(lastRoute)) { backRoute = lastRoute && !/^join\//.test(lastRoute) ? lastRoute : ''; backScroll = window.scrollY; setTripBack(backRoute); }
     else if (!isTripRoute(route) && isTripRoute(lastRoute) && route === backRoute) restoreScroll = backScroll;
     cleanup(); lastRoute = route; window.scrollTo(0, 0);
   }
@@ -167,7 +171,8 @@ function afterOnboard() {
 const stopTripSubs = () => { cleanup(); stopAllItems(); stopAllBookings(); stopAllChecklist(); stopAllMoney(); stopAllShop(); };
 // 頁面自己用 replaceState 換網址（例如足跡切換明細）時告訴路由，叉叉才知道要回哪個明細
 const markRoute = r => { lastRoute = r; };
-const ctx = { S, render, topBar, bindTop, brand, afterOnboard, stopTripSubs, markRoute, inviteCode: () => pendingJoin.get(), signOut: () => { try { localStorage.removeItem(`lb-coreCheck-${S.user?.uid}`); } catch {} stopTrips(); stopTripSubs(); return signOut(auth); }, setProfile: p => { S.profile = p; } };
+const ctx = { S, render, topBar, bindTop, brand, afterOnboard, stopTripSubs, markRoute,
+  setFpReturn: () => { fpReturn = { route: lastRoute, back: backRoute, scroll: window.scrollY }; }, fpReturn: () => fpReturn?.route || '', inviteCode: () => pendingJoin.get(), signOut: () => { try { localStorage.removeItem(`lb-coreCheck-${S.user?.uid}`); } catch {} stopTrips(); stopTripSubs(); return signOut(auth); }, setProfile: p => { S.profile = p; } };
 ctx.afterProfileSave = makeSync(ctx);
 window.addEventListener('hashchange', () => { resetPlanUI(); render(); navSlide(); });
 

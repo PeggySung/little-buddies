@@ -19,6 +19,9 @@ export const ic = {
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 16, 3),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', 18),
   out: svg('<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>', 18),
+  // 方向盤（開車）、識別證（身分）
+  wheel: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.3"/><path d="M3.6 12h6.1M14.3 12h6.1M12 14.3v6.1"/>', 18),
+  idcard: svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16.2c.6-1.5 1.8-2.3 3.2-2.3s2.6.8 3.2 2.3M14.6 10h3.6M14.6 13.6h2.6"/>', 18),
   car: svg('<path d="M5 16V11l2-5h10l2 5v5M3 16h18M7 19.5v-3M17 19.5v-3"/><circle cx="7.5" cy="13" r=".8"/><circle cx="16.5" cy="13" r=".8"/>', 18),
   passport: svg('<rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M9 16.5h6"/>', 18),
   image: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 16l-5-5-8 8.5"/>', 18),
@@ -262,7 +265,12 @@ export function infoCard(title, html) {
     <div class="row" style="justify-content:space-between;gap:8px"><h3 class="title" style="margin:0;font-size:18px">${esc(title)}</h3><button type="button" class="iconbtn" data-x aria-label="關閉">✕</button></div>
     <div class="info-body">${html}</div></div>`;
   document.body.appendChild(bg);
+  const prevOverflow = document.body.style.overflow; // 底下可能已經開著資訊卡（它也鎖住捲動），關掉時恢復原狀
+  document.body.style.overflow = 'hidden';
+  let closed = false;
   const close = () => {
+    if (closed) return; closed = true;
+    document.body.style.overflow = prevOverflow;
     const done = () => { bg.remove(); back?.focus?.(); };
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
     bg.classList.add('out'); setTimeout(done, 200);
