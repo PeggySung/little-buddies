@@ -329,6 +329,7 @@ export function renderProfile(ctx) {
       <div class="seg3" id="wxMode" role="group" aria-label="背景天氣動畫">${BG_MODES.map(m => `<button type="button" data-v="${m.v}" aria-pressed="${bgMode() === m.v}">${m.label}</button>`).join('')}</div>
       <p class="tiny faint" id="wxHint" style="margin:0">${BG_MODES.find(m => m.v === bgMode()).hint}</p>
     </section>
+    <a class="btn full" href="#/me/cards">${ic.money}我的信用卡</a>
     <a class="btn full" href="#/me/edit">${ic.edit}編輯個人檔案</a>
     ${core ? '' : `<a class="btn full" href="#/me/color">重做代表色測驗</a>`}
     ${p.coreId === 'qi' ? `<a class="btn full" href="https://console.firebase.google.com/project/fir-app-e6f7f/firestore" target="_blank" rel="noopener">查看資料庫用量（Firebase 後台）</a>

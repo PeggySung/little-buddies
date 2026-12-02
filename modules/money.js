@@ -1,10 +1,11 @@
 // 記帳：每種幣別分開結算（日圓的帳用日圓還、台幣的帳用台幣還，不用匯率）
 // 多人付款、各自金額、旅途中先結清、代購、退稅；有人按「已轉帳」後，那個幣別的帳目就鎖定
-import { doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, serverTimestamp, runTransaction, getDocs, query, where, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { doc, collection, onSnapshot, setDoc, updateDoc, deleteDoc, deleteField, serverTimestamp, runTransaction, getDocs, query, where, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { $, $$, esc, ic, toast, localGet, localSet, copyText, tabFrom, tabSlide, foldOut, foldIn, helpBtn, bindHelp } from './ui.js';
 import { avatarHTML } from './profile.js';
 import { openSheet, closeSheet, kindIcon } from './plan.js';
 import { CUR_NAME, CURRENCIES, todayIn } from './places.js';
+import { watchCards, cardsLoaded, cardById, cardsOwnedBy, shortName, swatch, methodsFor, methodLabel } from './cards.js';
 
 /* ───────── 幣別與金額（內部一律用「分」＝ 金額 × 100 的整數）───────── */
 // 沒有小數的幣別：平均分攤時以 1 元為單位，不會出現 ¥333.34
@@ -282,6 +283,8 @@ export function watchMoney(ctx, tripId, onChange) {
     c.unsubs.push(onSnapshot(collection(ctx.S.db, 'trips', tripId, 'settle'), snap => {
       c.settle = Object.fromEntries(snap.docs.map(d => [d.id, d.data()])); c.listeners.forEach(f => f());
     }, err));
+    // 卡片庫（跨旅程共用）：卡名、顏色變了也重畫
+    c.unsubs.push(watchCards(ctx.S.db, () => c.listeners.forEach(f => f())));
     c.unsubs.push(onSnapshot(collection(ctx.S.db, 'trips', tripId, 'clients'), snap => {
       c.clients = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')); c.listeners.forEach(f => f());
     }, err));
@@ -311,12 +314,18 @@ export function renderMoney(ctx, t) {
   let tab = localGet('mntab:' + t.id) || 'list';
   void hasPx;
   if (tab === 'settle' && solo) tab = 'list';
-  const tabs = [['list', '明細'], ...(solo ? [] : [['settle', '結算']]), ['proxy', '代購']];
+  const tabs = [['list', '明細'], ...(solo ? [] : [['settle', '結算']]), ['proxy', '代購'], ['card', '刷卡']];
   host.innerHTML = `<div class="dayhead"><h2 class="title">記帳</h2></div>
     ${tabs.length > 1 ? `<div class="utabs" role="tablist" aria-label="記帳分頁">${tabs.map(([k, l]) => `<button type="button" role="tab" data-mtab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>` : ''}
-    ${tab === 'settle' ? settleHTML(t, list, c.settle) : tab === 'proxy' ? proxyHTML(t, list, me) : listHTML(t, list, me, solo, c.rfcash || {})}`;
+    ${tab === 'settle' ? settleHTML(t, list, c.settle) : tab === 'proxy' ? proxyHTML(t, list, me) : tab === 'card' ? cardTabHTML(t, list, me) : listHTML(t, list, me, solo, c.rfcash || {})}`;
   $$('[data-mtab]', host).forEach(b => b.addEventListener('click', () => { if (b.getAttribute('aria-selected') === 'true') return; tabFrom(b); localSet('mntab:' + t.id, b.dataset.mtab); renderMoney(ctx, t); window.scrollTo(0, 0); tabSlide(host); }));
   $$('[data-ex]', host).forEach(b => b.addEventListener('click', () => editExpense(ctx, t, list.find(e => e.id === b.dataset.ex))));
+  $$('[data-rec]', host).forEach(b => b.addEventListener('click', () => {
+    const e = list.find(x => x.id === b.dataset.rec), on = !e.rec;
+    e.rec = on; renderMoney(ctx, t); $(`[data-rec="${CSS.escape(e.id)}"]`, host)?.focus(); // 先改畫面
+    write(updateDoc(doc(ctx.S.db, 'trips', t.id, 'expenses', e.id), { rec: on, updatedBy: me, updatedAt: serverTimestamp() }));
+  }));
+  $('#ccTodo', host)?.addEventListener('click', () => { localSet('cctodo', localGet('cctodo') === '1' ? null : '1'); renderMoney(ctx, t); });
   $$('[data-mfold]', host).forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.mfold, closing = b.getAttribute('aria-expanded') === 'true';
     const f = fold.get(t.id); f[k] = closing; fold.set(t.id, f);
@@ -407,7 +416,7 @@ function saveRfCash(ctx, t, cur, raw) {
 function rowHTML(t, e, me, solo) {
   const p = exParts(e, t), payers = Object.keys(p.paid), split = Object.keys(p.share).filter(u => (p.share[u] || 0) - (p.byOwner[u] || 0) > 0);
   const mine = myPart(e, t, me), locked = isLocked(t.id, e.cur);
-  const tags = [e.rcpt ? '逐筆' : '', (e.proxy || []).length ? '代購' : '', e.refund?.actual ? '退稅' : '', settledAmt(e, t) ? '已先結清' : ''].filter(Boolean);
+  const tags = [payTag(e), e.rcpt ? '逐筆' : '', (e.proxy || []).length ? '代購' : '', e.refund?.actual ? '退稅' : '', settledAmt(e, t) ? '已先結清' : ''].filter(Boolean);
   return `<button type="button" class="mn-row" data-ex="${esc(e.id)}" aria-label="${esc(e.name)} ${money(p.A, e.cur)}，編輯">
     ${catIcon(e.cat, 'sm')}
     <span class="mn-main"><span class="mn-name">${esc(e.name)}</span>
@@ -415,6 +424,46 @@ function rowHTML(t, e, me, solo) {
       ${solo && tags.length ? `<span class="tiny muted">${tags.join('・')}</span>` : ''}</span>
     <span class="mn-amt"><b class="num">${money(p.A, e.cur)}</b>${!solo && mine ? `<span class="tiny num ${mine > 0 ? '' : 'faint'}">我 ${money(mine, e.cur)}</span>` : ''}</span>
   </button>`;
+}
+
+/* ───────── 刷卡：記帳的小標籤、帳單核對 ───────── */
+// 只有一位付款人時才記是哪張卡（卡是付款人的）
+const onePayer = e => e.paid && Object.keys(e.paid).length > 1 ? null : (e.payer || (e.paid ? Object.keys(e.paid)[0] : null) || null);
+function payTag(e) {
+  if (e.pay === 'cash') return '現金';
+  if (e.pay !== 'card') return '';
+  if (!e.cardId || !cardsLoaded()) return '刷卡';
+  const c = cardById(e.cardId);
+  return `${swatch(c)}${esc(shortName(c))}`;
+}
+const md = ds => ds && ds !== '9999-12-31' ? `${+ds.slice(5, 7)}/${+ds.slice(8, 10)}` : '';
+function cardTabHTML(t, list, me) {
+  const xs = list.filter(e => e.pay === 'card' && onePayer(e) === me);
+  const manage = `<a class="btn full" href="#/me/cards">${ic.money}我的信用卡</a>`;
+  if (!xs.length) return `<section class="card empty"><p class="small muted" style="margin:0">還沒有你刷卡的記帳。記帳時選「刷卡」和哪張卡，回國後在這裡對帳單。</p></section>${manage}`;
+  const todo = localGet('cctodo') === '1', done = xs.filter(e => e.rec).length;
+  const groups = new Map();
+  xs.forEach(e => { const k = e.cardId ? `${e.cardId}|${e.method || ''}` : ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
+  const label = k => k ? shortName(cardById(k.split('|')[0])) + k.split('|')[1] : '￿';
+  const keys = [...groups.keys()].sort((a, b) => label(a).localeCompare(label(b), 'zh-Hant'));
+  const secs = keys.map(k => {
+    const [cid, m] = k.split('|'), c = cid ? cardById(cid) : null;
+    const g = groups.get(k).sort((a, b) => expDay(a).localeCompare(expDay(b)) || (a.createdAt?.seconds || 9e12) - (b.createdAt?.seconds || 9e12));
+    const n = g.filter(e => e.rec).length, shown = cid && todo ? g.filter(e => !e.rec) : g;
+    if (!shown.length) return '';
+    const tot = {}; g.forEach(e => tot[e.cur] = (tot[e.cur] || 0) + toC(e.amount));
+    return `<section class="sec"><div class="cc-gh">${cid ? swatch(c, 'lg') : ''}<span class="cc-gt"><b>${cid ? esc(shortName(c)) : '還沒選卡'}</b>
+        <span class="tiny muted">${cid ? `${m ? esc(methodLabel(c, m)) + '・' : ''}` : '點一下補選是哪張卡・'}<span class="num">${Object.entries(tot).map(([cu, v]) => money(v, cu)).join('＋')}</span></span></span>
+        ${cid ? `<span class="cc-n num ${n === g.length ? 'ok' : ''}">${n === g.length ? ic.check : ''}${n}/${g.length}</span>` : ''}</div>
+      <div class="ck-list">${shown.map(e => `<div class="ck cc-ck">${cid ? `<button type="button" class="ck-box" data-rec="${esc(e.id)}" role="checkbox" aria-checked="${!!e.rec}" aria-label="${esc(e.name)} 已核對">${e.rec ? ic.check : ''}</button>` : ''}
+          <button type="button" class="cc-it" data-ex="${esc(e.id)}" aria-label="${esc(e.name)}，編輯"><span class="mn-name">${esc(e.name)}</span><span class="tiny faint num">${md(e.date)}</span></button>
+          <b class="num cc-amt">${money(toC(e.amount), e.cur)}</b></div>`).join('')}</div></section>`;
+  }).join('');
+  return `<section class="card" style="gap:8px"><div class="row" style="justify-content:space-between"><b>帳單核對</b><span class="num"><b>${done}</b> / ${xs.length}</span></div>
+      <div class="cc-bar" aria-hidden="true"><i style="width:${Math.round(done / xs.length * 100)}%"></i></div></section>
+    <div class="mn-filter"><button type="button" class="pillbtn" id="ccTodo" aria-pressed="${todo}">只看還沒核對</button></div>
+    ${secs || '<div class="card empty"><p class="small muted" style="margin:0">全部核對完了 🎉</p></div>'}
+    ${manage}`;
 }
 
 /* ───────── 結算 ───────── */
@@ -702,6 +751,8 @@ function editExpense(ctx, t, e, pre = null) {
   let refund = e?.refund ? { actual: amtStr(e.refund.actual), who: e.refund.who, way: e.refund.way === 'card' ? 'card' : 'cash', settled: [...(e.refund.settled || [])] } : null;
   let settled = [...(e?.settled || [])];
   let cat = e?.cat || pre?.cat || (isNew ? localGet('mncat:' + t.id) : '') || 'food';
+  // 付款方式：現金／刷卡；刷卡時記哪張卡、怎麼刷（不影響金額，鎖定後也能改）
+  let pay = e ? (e.pay || null) : 'card', cardId = e?.cardId || null, method = e?.method || null;
   const moreOpen = !!(proxy.length || refund || settled.length || e?.note);
   const memBtn = (attr, u, on) => `<button type="button" class="mem" data-${attr}="${esc(u)}" aria-pressed="${on}">${av(t, u, 'sm')}<span>${esc(nm(t, u))}</span></button>`;
   const allPeople = orderOf(t, [...payers, ...split]);
@@ -718,7 +769,9 @@ function editExpense(ctx, t, e, pre = null) {
     <div class="field"><span id="lblCat">分類</span><div class="cat-pick" role="group" aria-labelledby="lblCat">
       ${Object.entries(CATS).map(([k, v]) => `<button type="button" class="cat" data-cat="${k}" aria-pressed="${cat === k}">${catIcon(k, 'xs')}<span>${v.label}</span></button>`).join('')}</div></div>
     <label class="field"><span>付款日期</span><input class="input" type="date" id="eDate" value="${esc(e?.date || todayIn(t.tz))}"></label>
+    ${solo ? '<div class="field" id="ePayWrap"></div>' : ''}
     ${solo ? '' : `<div class="field"><span>誰先付錢 <span class="tiny faint">（可以選多位）</span></span><div class="mem-pick" id="ePayers">${allPeople.filter(u => ms.includes(u) || payers.includes(u)).map(u => memBtn('payer', u, payers.includes(u))).join('')}</div><div id="ePaidBox"></div></div>
+    <div class="field" id="ePayWrap"></div>
     <div class="field" id="eSplitWrap"><span>分給誰</span><div class="mem-pick" id="eSplit">${allPeople.filter(u => ms.includes(u) || split.includes(u)).map(u => memBtn('split', u, split.includes(u))).join('')}</div>
       <div id="eShareBox"></div></div>`}
     <div id="eRcWrap"></div>
@@ -982,7 +1035,36 @@ function editExpense(ctx, t, e, pre = null) {
       }));
       paintLock();
     };
-    const all = () => { paintAmtHint(); paintPaid(); paintShare(); paintRcSum(); paintHow(); paintLock(); };
+    const paintPay = () => {
+      const box = $('#ePayWrap', s); if (!box) return;
+      const u = payers.length === 1 ? payers[0] : null, owned = u ? cardsOwnedBy(u) : [];
+      if (pay === 'card' && u && cardId && cardsLoaded() && !owned.some(c => c.id === cardId) && cardId !== e?.cardId) { cardId = null; method = null; } // 換了付款人
+      if (pay === 'card' && u && !cardId && cardsLoaded()) { const last = localGet('mncard:' + u); cardId = (owned.find(c => c.id === last) || (owned.length === 1 ? owned[0] : null))?.id || null; method = null; }
+      const old = cardId && !owned.some(c => c.id === cardId) ? cardById(cardId) : null, opts = old ? [...owned, old] : owned;
+      const c = cardId ? cardById(cardId) : null, ms = c ? methodsFor(c, u === me) : [];
+      if (c && method && !ms.some(([k]) => k === method)) ms.push([method, methodLabel(c, method)]);
+      if (c && !method) { const lm = localGet('mnmeth:' + cardId); method = (ms.find(([k]) => k === lm) || ms.find(([k]) => k === 'googlepay') || ms[0])?.[0] || null; }
+      box.innerHTML = `<span id="lblPay">付款</span>
+        <div class="seg" role="group" aria-labelledby="lblPay"><button type="button" data-pay="cash" aria-pressed="${pay === 'cash'}">現金</button><button type="button" data-pay="card" aria-pressed="${pay === 'card'}">${ic.money}刷卡</button></div>
+        ${pay !== 'card' ? '' : !u ? '<span class="tiny faint">好幾個人一起付時，不記是哪張卡</span>' : !cardsLoaded() ? ''
+          : !opts.length ? `<span class="tiny faint">${u === me ? '你' : esc(nm(t, u))}還沒勾選有哪些卡（個人檔案 › 我的信用卡）</span>`
+          : `<div class="cc-pick">${opts.map(x => `<button type="button" class="cc-btn" data-card="${esc(x.id)}" aria-pressed="${x.id === cardId}">${swatch(x)}<span>${esc(shortName(x))}</span></button>`).join('')}</div>
+            ${c ? `<div class="mn-filter">${ms.map(([k, l]) => `<button type="button" class="pillbtn" data-meth="${esc(k)}" aria-pressed="${k === method}">${esc(l)}</button>`).join('')}</div>` : ''}`}`;
+      $$('[data-pay]', box).forEach(b => b.addEventListener('click', () => { pay = b.dataset.pay; paintPay(); }));
+      $$('[data-card]', box).forEach(b => b.addEventListener('click', () => { if (cardId !== b.dataset.card) { cardId = b.dataset.card; method = null; } paintPay(); $(`[data-card="${CSS.escape(cardId)}"]`, box)?.focus(); }));
+      $$('[data-meth]', box).forEach(b => b.addEventListener('click', () => { method = b.dataset.meth; $$('[data-meth]', box).forEach(y => y.setAttribute('aria-pressed', String(y === b))); }));
+    };
+    // 卡片庫還沒載入完就打開的話，載入後補畫
+    const offCards = watchCards(S.db, () => { if (!document.body.contains(s)) { offCards(); return; } paintPay(); });
+    const payFields = () => {
+      const pf = {};
+      if (pay) pf.pay = pay;
+      if (pay === 'card' && payers.length === 1 && cardId) { pf.cardId = cardId; if (method) pf.method = method; }
+      if (e?.rec && pf.cardId && e.cardId === pf.cardId) pf.rec = true; // 換了卡就要重新核對
+      return pf;
+    };
+    const rememberPay = pf => { if (pf.cardId) { localSet('mncard:' + payers[0], pf.cardId); if (pf.method) localSet('mnmeth:' + pf.cardId, pf.method); } };
+    const all = () => { paintAmtHint(); paintPaid(); paintShare(); paintRcSum(); paintHow(); paintLock(); paintPay(); };
     // 幣別
     const setCur = c => { cur = c; $$('[data-cur]', s).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cur === c))); $('#eCurOther', s).value = curOpts.includes(c) ? '' : c; $('#eCurOther', s).classList.toggle('on', !curOpts.includes(c)); if (rc && !rc.ex && isJp(c)) { rc.rate = 10; rc.low = 8; } all(); if (rc) paintRc(); paintRfField(); paintRf(); }; // 換幣別時「食品 8%」、退稅的說法和要不要顯示都會變
     $$('[data-cur]', s).forEach(b => b.addEventListener('click', () => setCur(b.dataset.cur)));
@@ -1035,7 +1117,8 @@ function editExpense(ctx, t, e, pre = null) {
       // 鎖定中：只改不影響金額的欄位
       if (lockedNow()) {
         if (isNew) return err(`${curName(cur)}帳目鎖定中，不能新增`);
-        write(updateDoc(doc(S.db, 'trips', t.id, 'expenses', e.id), { name, cat, date, note, ...stamp }));
+        const pf = payFields(), gone = Object.fromEntries(['pay', 'cardId', 'method', 'rec'].filter(k => !(k in pf) && k in e).map(k => [k, deleteField()]));
+        write(updateDoc(doc(S.db, 'trips', t.id, 'expenses', e.id), { name, cat, date, note, ...pf, ...gone, ...stamp })); rememberPay(pf);
         closeSheet(); toast('已儲存'); return;
       }
       const a = A(); if (isNaN(a) || a <= 0) return err('請填總額');
@@ -1062,6 +1145,7 @@ function editExpense(ctx, t, e, pre = null) {
       if (d.proxy.length) data.proxy = d.proxy;
       if (d.refund) data.refund = d.refund;
       if (d.rcpt) data.rcpt = d.rcpt;
+      const pf = payFields(); Object.assign(data, pf); rememberPay(pf);
       localSet('mncur:' + t.id, cur); localSet('mncat:' + t.id, cat);
       const ref = isNew ? doc(collection(S.db, 'trips', t.id, 'expenses')) : doc(S.db, 'trips', t.id, 'expenses', e.id);
       // 整筆覆蓋（改成一位付款人／平均分攤時，舊的多人付款、各自金額、收據欄位會一起消失）

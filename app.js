@@ -9,6 +9,7 @@ import { stopAllBookings } from './modules/book.js';
 import { stopAllChecklist } from './modules/checklist.js';
 import { stopAllMoney } from './modules/money.js';
 import { stopAllShop } from './modules/shop.js';
+import { renderMyCards, stopCards } from './modules/cards.js';
 import { $, esc, ic, toast, applyTheme, toggleTheme, isDark, copyText, navSlide } from './modules/ui.js';
 import { CORE } from './modules/color.js';
 import { setWxTrip } from './modules/weather.js';
@@ -140,6 +141,7 @@ function render(keep = false) {
   let m;
   if (route === 'me') return renderProfile(ctx);
   if (route === 'me/edit') return renderEdit(ctx);
+  if (route === 'me/cards') return renderMyCards(ctx);
   if (route === 'me/color' && !S.profile.coreId) return renderQuizRedo(ctx);
   if (route === 'new' && S.profile.coreId) return renderTripForm(ctx, null);
   if ((m = route.match(/^footprints(?:\/(\w+))?$/))) return renderFootprints(ctx, m[1]);
@@ -172,7 +174,7 @@ const stopTripSubs = () => { cleanup(); stopAllItems(); stopAllBookings(); stopA
 // 頁面自己用 replaceState 換網址（例如足跡切換明細）時告訴路由，叉叉才知道要回哪個明細
 const markRoute = r => { lastRoute = r; };
 const ctx = { S, render, topBar, bindTop, brand, afterOnboard, stopTripSubs, markRoute,
-  setFpReturn: () => { fpReturn = { route: lastRoute, back: backRoute, scroll: window.scrollY }; }, fpReturn: () => fpReturn?.route || '', inviteCode: () => pendingJoin.get(), signOut: () => { try { localStorage.removeItem(`lb-coreCheck-${S.user?.uid}`); } catch {} stopTrips(); stopTripSubs(); return signOut(auth); }, setProfile: p => { S.profile = p; } };
+  setFpReturn: () => { fpReturn = { route: lastRoute, back: backRoute, scroll: window.scrollY }; }, fpReturn: () => fpReturn?.route || '', inviteCode: () => pendingJoin.get(), signOut: () => { try { localStorage.removeItem(`lb-coreCheck-${S.user?.uid}`); } catch {} stopTrips(); stopTripSubs(); stopCards(); return signOut(auth); }, setProfile: p => { S.profile = p; } };
 ctx.afterProfileSave = makeSync(ctx);
 window.addEventListener('hashchange', () => { resetPlanUI(); render(); navSlide(); });
 
