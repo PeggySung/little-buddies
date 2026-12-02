@@ -356,6 +356,12 @@ div.sh-main { cursor: default; }
 .fp-r-trips { display: flex; flex-direction: column; background: var(--sunk); border-radius: 12px; overflow: hidden; }
 .fp-r-trips a { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 8px 8px 8px 12px; text-decoration: none; color: var(--ink); }
 .fp-r-trips a + a { border-top: 1px solid var(--line); }
+/* 地圖上疊在一起的地點清單 */
+.fp-r-trips button { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 8px 8px 12px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.fp-r-trips button + button { border-top: 1px solid var(--line); }
+.fp-r-trips button:active { background: var(--line); }
+.cl-ic { flex-shrink: 0; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--card); color: var(--stamp); border: 1.5px solid var(--stamp); }
+.cl-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .fp-r-trips a:active { background: var(--line); }
 .fp-r-trips a > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--ink3); }
 .fp-t-name { flex: 1; min-width: 0; font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

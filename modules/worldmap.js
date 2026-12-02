@@ -41,8 +41,9 @@ export function project(lon, lat) {
    lit：Map(地區代碼 → 去過幾趟)
    onRegion(id)：點到點亮的地區
    onPin(pin)：點到行程地點（地點用 setPins 放上去：[{ lat, lng, svg, title, sub }]）
+   onCluster(pins)：點到放到最大還分不開的數字圈（地點太近或根本同一個位置）
    label(id)：灰色地區提示用的名稱 */
-export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
+export function mountWorldMap(host, { lit, onRegion, onPin, onCluster, label }) {
   const M = MAP;
   host.innerHTML = `<div class="wm">
     <div class="wm-view" role="application" aria-label="世界地圖，可以兩指縮放、拖曳，點一下看去過的旅程">
@@ -83,13 +84,13 @@ export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
   const pinG = document.createElementNS(SVGNS, 'g');
   pinG.setAttribute('class', 'wm-pins');
   g.append(dots, hits, pinG, me);
-  let pins = [], groups = [], clusterK = 0;
+  let pins = [], groups = [], clusterK = 0, hov = null;
   const PIN_Z = 10, PIN_R = 24;
   const tip = $('.wm-tip', host), locBtn = $('.wm-loc', host);
 
   // ── 視角：k＝放大倍率（地圖單位→畫面 px），tx、ty＝平移 ──
   let cw = 0, ch = 0, k0 = 1, k = 1, tx = 0, ty = 0, anim = 0;
-  const kMax = () => k0 * 160;
+  const kMax = () => k0 * 640; // 地圖資料不算很細，再大海岸線會變得很粗糙
   const clamp = () => {
     k = Math.min(kMax(), Math.max(k0, k));
     const mw = M.w * k, mh = M.h * k;
@@ -119,6 +120,8 @@ export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
   };
   function cluster() {
     clusterK = k;
+    if (hov && hov.includes(':')) { hov = null; tip.hidden = true; } // 重新分群後，舊的提示可能已經不對
+
     const r = PIN_R / k, left = pins.map((p, i) => i);
     groups = [];
     while (left.length) {
@@ -131,6 +134,11 @@ export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
       : `<g class="wm-pin" data-pin="${gr.mem[0]}"><circle r="13"/><svg x="-8.5" y="-8.5" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${pins[gr.mem[0]].svg}</svg></g>`).join('');
     [...pinG.children].forEach((el, gi) => { groups[gi].el = el; });
   }
+  // 這個數字圈放到最大還分不分得開（太近或同一個位置就分不開）
+  const stuck = gr => {
+    const xs = gr.mem.map(m => pins[m].x), ys = gr.mem.map(m => pins[m].y);
+    return k * 1.5 >= kMax() || Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * kMax() < PIN_R * 1.5;
+  };
   const setPins = list => {
     pins = list.map(p => { const [x, y] = project(p.lng, p.lat); return { ...p, x, y }; });
     clusterK = 0; apply();
@@ -187,14 +195,13 @@ export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
     snap();
   });
   // 滑鼠移到去過的地區：顏色變亮，旁邊顯示名稱和去過幾次
-  let hov = null;
   const hover = id => {
     if (hov === id) return;
     hov && g.querySelector(`path[data-id="${hov}"]`)?.classList.remove('hov');
     hov = id;
     if (!id) { tip.hidden = true; return; }
     if (id.startsWith('pin:')) { const p = pins[+id.slice(4)]; tip.innerHTML = `<b>${esc(p.title)}</b><span>${esc(p.sub || '')}</span>`; tip.hidden = false; return; }
-    if (id.startsWith('cl:')) { tip.innerHTML = `<b>${groups[+id.slice(3)].mem.length} 個地點</b><span>點一下放大</span>`; tip.hidden = false; return; }
+    if (id.startsWith('cl:')) { const gr = groups[+id.slice(3)]; tip.innerHTML = `<b>${gr.mem.length} 個地點</b><span>${stuck(gr) ? '點一下看是哪些' : '點一下放大'}</span>`; tip.hidden = false; return; }
     g.querySelector(`path[data-id="${id}"]`)?.classList.add('hov');
     tip.innerHTML = `<b>${esc(label ? label(id) : (M.byId.get(id)?.n || id))}</b><span>去過 ${lit.get(id)} 次</span>`;
     tip.hidden = false;
@@ -267,7 +274,11 @@ export function mountWorldMap(host, { lit, onRegion, onPin, label }) {
     if (el?.dataset.cl != null) { // 數字圈：放大到分得開為止
       const gr = groups[+el.dataset.cl], xs = gr.mem.map(m => pins[m].x), ys = gr.mem.map(m => pins[m].y);
       const b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-      if (k * 1.5 >= kMax()) { onPin?.(pins[gr.mem[0]]); return; }
+      // 放到最大也分不開（太近或同一個位置）：直接列出裡面的地點讓人選
+      if (stuck(gr)) {
+        const list = gr.mem.map(m => pins[m]);
+        onCluster ? onCluster(list) : onPin?.(list[0]); return;
+      }
       if (Math.max(b[2] - b[0], b[3] - b[1]) * k * 3 < PIN_R * 2) animateTo(Math.min(kMax() / k0, k / k0 * 3), gr.x, gr.y, 380);
       else flyBox(b);
       return;

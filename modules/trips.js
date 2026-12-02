@@ -342,7 +342,7 @@ function drawWorld(ctx, fp, d) {
     if (!host.isConnected) return;
     const { v, miss } = fpVisits(fp);
     const lit = new Map([...v].map(([id, x]) => [id, x.trips.length]));
-    const wm = mountWorldMap(host, { lit, label: regionTitle, onRegion: id => regionSheet(ctx, id, v.get(id), () => wm.select(null)), onPin: p => pinSheet(p) });
+    const wm = mountWorldMap(host, { lit, label: regionTitle, onRegion: id => regionSheet(ctx, id, v.get(id), () => wm.select(null)), onPin: p => pinSheet(p), onCluster: ps => clusterSheet(ps) });
     loadPins(ctx, fp, wm, host);
     const lead = `<p class="tiny faint wm-sum">已點亮 <b class="num">${v.size}</b> 個地區・<b class="num">${d.countries.length}</b> 個國家。去過越多次顏色越深。</p>`;
     const uid = ctx.S.user.uid;
@@ -396,6 +396,18 @@ function pinSheet(p) {
     const bg = s.parentNode;
     bg.addEventListener('click', e => { if (e.target === bg) closeSheet(); });
     $('#pinGo', s).addEventListener('click', () => { closeSheet(true); openPlanDay(p.t, p.day); });
+  });
+}
+
+// 放到最大還疊在一起的地點：列出來，點哪個就打開哪個
+function clusterSheet(ps) {
+  const list = [...ps].sort((a, b) => byStart(a.t, b.t) || (a.day || 99) - (b.day || 99));
+  openSheet(`${sheetHead(`這裡有 ${list.length} 個地點`)}
+    <div class="fp-r-trips">${list.map((p, i) => `<button type="button" data-i="${i}"><span class="cl-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p.svg}</svg></span>
+      <span class="cl-txt"><span class="fp-t-name">${esc(p.title)}</span><span class="tiny faint ellip">${esc(p.sub)}</span></span>${ic.chev}</button>`).join('')}</div>`, s => {
+    const bg = s.parentNode;
+    bg.addEventListener('click', e => { if (e.target === bg) closeSheet(); });
+    $$('[data-i]', s).forEach(b => b.addEventListener('click', () => pinSheet(list[+b.dataset.i])));
   });
 }
 
