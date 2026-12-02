@@ -713,21 +713,34 @@ function memberSheet(ctx, t, k) {
   let together = '';
   if (!me) {
     const both = (S.trips || []).filter(x => (x.memberUids || []).includes(uid) && (x.memberUids || []).includes(k));
-    const went = both.filter(x => tripStatus(x) !== 'plan'), plan = both.filter(x => tripStatus(x) === 'plan');
-    together = `<section class="card">
-      <div class="row" style="justify-content:space-between"><h4 class="title" style="font-size:16px;margin:0">跟你一起旅行</h4>
-        <span class="small">${went.length ? `<b class="num" style="font-size:20px">${went.length}</b> 趟` : '還沒一起出發過'}</span></div>
-      ${went.length ? tripLines(went) : ''}
-      ${plan.length ? `<span class="tiny faint">一起規劃中・${plan.length} 趟</span>${tripLines(plan)}` : ''}
+    const went = both.filter(x => tripStatus(x) !== 'plan').sort((a, b) => byStart(b, a)); // 最新的在上面
+    const plan = both.filter(x => tripStatus(x) === 'plan').sort(byStart);
+    const lines = ts => `<div class="fp-r-trips">${ts.map(t => `<a href="#/trip/${esc(t.id)}"><span class="fp-t-name">${esc(t.name)}</span><span class="fp-t-date num">${fmtRange(t.start, t.end)}</span>${ic.chev}</a>`).join('')}</div>`;
+    const n = `<span class="ms-n"><b class="num">${went.length}</b> 趟</span>`;
+    // 平常只顯示趟數；點趟數才展開是哪幾趟（照年份分組，最新的在上面；一起規劃中的放最後）
+    together = `<section class="card ms-together">
+      <div class="row" style="justify-content:space-between">
+        <h4 class="title" style="font-size:16px;margin:0">跟你一起旅行</h4>
+        ${went.length ? `<button type="button" class="ms-more" id="msMore" aria-expanded="false" aria-controls="msAll" aria-label="一起去過 ${went.length} 趟，看是哪幾趟">${n}<span class="ms-chev" aria-hidden="true">${ic.chev}</span></button>` : n}
+      </div>
+      ${went.length ? `<div id="msAll" class="ms-all" hidden>
+        ${byYear(went).map(([y, ts]) => `<div class="ms-grp"><span class="tiny faint"><span class="num">${esc(y)}</span>・${ts.length} 趟</span>${lines(ts)}</div>`).join('')}
+        ${plan.length ? `<div class="ms-grp"><span class="tiny faint">一起規劃中・${plan.length} 趟</span>${lines(plan)}</div>` : ''}
+      </div>` : ''}
     </section>`;
   }
   openSheet(`${sheetHead(me ? '我的足跡' : `${name}的足跡`)}
     <div class="row">${avatarHTML(m, 'lg')}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
       <b style="font-size:18px">${name}</b><span class="tiny faint">${memberTags(m)}</span></div></div>
     <section class="card">${stats}
-      ${me ? `<a class="btn full" href="#/footprints">看我的足跡明細</a>` : f ? `<p class="tiny faint" style="margin:0">包含你沒參加的旅程，只算已經出發的。數字在${name}打開 app 時更新。</p>` : ''}
+      ${me ? `<a class="btn full" href="#/footprints">看我的足跡明細</a>` : ''}
     </section>
-    ${together}`);
+    ${together}`, sh => {
+    $('#msMore', sh)?.addEventListener('click', e => {
+      const b = e.currentTarget, open = b.getAttribute('aria-expanded') !== 'true';
+      $('#msAll', sh).hidden = !open; b.setAttribute('aria-expanded', open);
+    });
+  });
 }
 const fmtDate = ts => { const d = ts?.toDate?.(); return d ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : ''; };
 

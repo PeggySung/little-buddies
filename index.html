@@ -322,6 +322,16 @@ div.sh-main { cursor: default; }
 /* 旅程資訊的成員列：可以點，打開對方的足跡 */
 .mrow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; margin: -6px -8px; padding: 6px 8px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mrow:active { background: var(--sunk); }
+.ms-grp { display: flex; flex-direction: column; gap: 6px; }
+.ms-grp[hidden] { display: none; }
+.ms-all { display: flex; flex-direction: column; gap: 14px; }
+.ms-all[hidden] { display: none; }
+.ms-more { display: flex; align-items: center; gap: 4px; margin: -6px -8px -6px 0; padding: 4px 6px 4px 10px; border: 0; border-radius: 12px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.ms-more:active { background: var(--sunk); }
+.ms-more:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 0; }
+.ms-n { font-size: 14px; } .ms-n b { font-size: 28px; line-height: 1; }
+.ms-chev { display: flex; color: var(--ink3); transition: transform .2s; }
+.ms-more[aria-expanded="true"] .ms-chev { transform: rotate(90deg); }
 .mrow:focus-visible { outline: 2.5px solid var(--acc); outline-offset: 0; }
 /* 足跡：國家卡片（細邊框、輕陰影、可展開） */
 .fp-country { background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 1px 2px rgba(36,50,74,.05), 0 3px 10px rgba(36,50,74,.05); overflow: hidden; }
