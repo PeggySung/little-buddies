@@ -13,7 +13,7 @@ import { $, esc, ic, toast, applyTheme, toggleTheme, isDark, copyText, navSlide 
 import { CORE } from './modules/color.js';
 import { setWxTrip } from './modules/weather.js';
 import { renderOnboarding, renderProfile, renderEdit, renderQuizRedo, avatarHTML } from './modules/profile.js';
-import { renderHome, renderFootprints, renderStamps, renderDone, renderTripForm, renderTrip, renderTripPlan, renderTripBook, renderTripChecklist, renderTripMoney, renderJoin, ensureTrips, stopTrips, cleanup, makeSync, pendingJoin } from './modules/trips.js';
+import { renderHome, renderFootprints, renderStamps, renderDone, renderTripForm, renderTrip, renderTripPlan, renderTripBook, renderTripChecklist, renderTripMoney, renderJoin, setTripBack, ensureTrips, stopTrips, cleanup, makeSync, pendingJoin } from './modules/trips.js';
 
 applyTheme();
 
@@ -118,13 +118,21 @@ const brand = `<a class="brand" href="#/"><img src="img/icon-192.png" alt=""><sp
 
 /* ───────── 路由 ───────── */
 let lastRoute = null;
+// 打開旅程之前在看哪一頁、捲到哪裡：旅程左上角的叉叉回到那一頁，並捲回原本的位置
+const isTripRoute = r => /^trip\//.test(r || '');
+let backRoute = null, backScroll = 0, restoreScroll = null;
 function render(keep = false) {
   if (!S.user) return;
   if (!S.profile) return renderOnboarding(ctx);
   const route = location.hash.replace(/^#\/?/, '');
   // 天氣背景：只在旅程頁（編輯旅程除外）依那趟旅程的當地天氣顯示
   { const tm = route.match(/^trip\/([\w-]+)/); setWxTrip(tm && !route.endsWith('/edit') ? (S.trips || []).find(x => x.id === tm[1]) : null); }
-  if (route !== lastRoute && !keep) { cleanup(); lastRoute = route; window.scrollTo(0, 0); }
+  if (route !== lastRoute && !keep) {
+    if (isTripRoute(route) && !isTripRoute(lastRoute)) { backRoute = lastRoute && !/^join\//.test(lastRoute) ? lastRoute : ''; backScroll = window.scrollY; setTripBack(backRoute); }
+    else if (!isTripRoute(route) && isTripRoute(lastRoute) && route === backRoute) restoreScroll = backScroll;
+    cleanup(); lastRoute = route; window.scrollTo(0, 0);
+  }
+  if (restoreScroll !== null) { const y = restoreScroll; restoreScroll = null; requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y))); }
   let m;
   if (route === 'me') return renderProfile(ctx);
   if (route === 'me/edit') return renderEdit(ctx);

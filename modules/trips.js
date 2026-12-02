@@ -18,7 +18,10 @@ import { loadMap, mountWorldMap, countryByName, countryName } from './worldmap.j
 export const APP_VERSION = 'v0.6';
 const OTHER = 'OT';
 // 旅程裡的左上角：叉叉，關掉這趟旅程回到旅程列表
-const homeBtn = `<a class="iconbtn close-trip" href="#/" aria-label="關閉這趟旅程" style="margin-left:-10px"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></a>`;
+// 從哪一頁打開這趟旅程（首頁、我的足跡、郵戳收集冊…）：按叉叉就回到那一頁（app.js 換頁時記下來）
+let tripBack = '';
+export const setTripBack = r => { tripBack = r || ''; };
+const homeBtn = () => `<a class="iconbtn close-trip" href="#/${esc(tripBack)}" aria-label="關閉這趟旅程" style="margin-left:-10px"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></a>`;
 const INVITE_DAYS = 7;
 
 /* ───────── 訂閱管理：換頁時取消上一頁的即時更新 ───────── */
@@ -594,7 +597,7 @@ export function renderTrip(ctx, id) {
     const active = (invites || []).filter(v => !v.disabled && v.expiresAt?.toMillis?.() > Date.now());
     const cur = active[0]; // 每趟只用一組（最新的那組）
     const base = location.origin + location.pathname;
-    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(member ? homeBtn : `<a class="iconbtn" href="#/" aria-label="回首頁" style="margin-left:-10px">${ic.back}</a>`)}
+    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(member ? homeBtn() : `<a class="iconbtn" href="#/" aria-label="回首頁" style="margin-left:-10px">${ic.back}</a>`)}
       <div class="trip-top">
         <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
           <h1 class="title" style="font-size:23px;line-height:1.35">${esc(t.name)}</h1>
@@ -896,7 +899,7 @@ export function renderTripPlan(ctx, id, sortDay = null) {
   const { S } = ctx;
   const t = (S.trips || []).find(x => x.id === id);
   const sorting = sortDay !== null;
-  const back = sorting ? `<button class="iconbtn" id="sortBack" aria-label="結束調整順序，回到行程" style="margin-left:-10px">${ic.back}</button>` : homeBtn;
+  const back = sorting ? `<button class="iconbtn" id="sortBack" aria-label="結束調整順序，回到行程" style="margin-left:-10px">${ic.back}</button>` : homeBtn();
   if (!t || !(t.memberUids || []).includes(S.user.uid)) {
     $('#main').innerHTML = `<div class="wrap">${ctx.topBar(back)}${S.trips ? '<section class="card"><b>找不到這趟旅程</b><p class="small muted" style="margin:0">可能已經被刪除，或你不是這趟旅程的成員。</p></section>' : '<div class="spinner" style="margin:40px auto"></div>'}</div>`;
     ctx.bindTop(); return;
@@ -933,10 +936,10 @@ export function renderTripBook(ctx, id, focusId = null) {
   const { S } = ctx;
   const t = (S.trips || []).find(x => x.id === id);
   if (!t || !(t.memberUids || []).includes(S.user.uid)) {
-    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(homeBtn)}${S.trips ? '<section class="card"><b>找不到這趟旅程</b><p class="small muted" style="margin:0">可能已經被刪除，或你不是這趟旅程的成員。</p></section>' : '<div class="spinner" style="margin:40px auto"></div>'}</div>`;
+    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(homeBtn())}${S.trips ? '<section class="card"><b>找不到這趟旅程</b><p class="small muted" style="margin:0">可能已經被刪除，或你不是這趟旅程的成員。</p></section>' : '<div class="spinner" style="margin:40px auto"></div>'}</div>`;
     ctx.bindTop(); return;
   }
-  $('#main').innerHTML = `<div class="wrap has-tabs">${ctx.topBar(`<div class="row" style="gap:4px;min-width:0">${homeBtn}
+  $('#main').innerHTML = `<div class="wrap has-tabs">${ctx.topBar(`<div class="row" style="gap:4px;min-width:0">${homeBtn()}
       <div style="min-width:0"><div class="title ellip" style="font-size:17px">${esc(t.name)}</div><div class="tiny faint ellip">${esc(placesText(t.places))}</div></div></div>`)}
     <div id="bookBody" style="display:flex;flex-direction:column;gap:14px"></div>
   </div>${tabBar(id, 'ticket')}`;
@@ -956,10 +959,10 @@ export function renderTripMoney(ctx, id) {
   const { S } = ctx;
   const t = (S.trips || []).find(x => x.id === id);
   if (!t || !(t.memberUids || []).includes(S.user.uid)) {
-    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(homeBtn)}${S.trips ? '<section class="card"><b>找不到這趟旅程</b><p class="small muted" style="margin:0">可能已經被刪除，或你不是這趟旅程的成員。</p></section>' : '<div class="spinner" style="margin:40px auto"></div>'}</div>`;
+    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(homeBtn())}${S.trips ? '<section class="card"><b>找不到這趟旅程</b><p class="small muted" style="margin:0">可能已經被刪除，或你不是這趟旅程的成員。</p></section>' : '<div class="spinner" style="margin:40px auto"></div>'}</div>`;
     ctx.bindTop(); return;
   }
-  $('#main').innerHTML = `<div class="wrap has-tabs has-fab">${ctx.topBar(`<div class="row" style="gap:4px;min-width:0">${homeBtn}
+  $('#main').innerHTML = `<div class="wrap has-tabs has-fab">${ctx.topBar(`<div class="row" style="gap:4px;min-width:0">${homeBtn()}
       <div style="min-width:0"><div class="title ellip" style="font-size:17px">${esc(t.name)}</div><div class="tiny faint ellip">${esc(placesText(t.places))}</div></div></div>`)}
     <div id="mnBody" style="display:flex;flex-direction:column;gap:14px"></div>
   </div><button type="button" class="fab hidden" id="fab" aria-label="記一筆">${ic.plus}</button>${tabBar(id, 'money')}`;
@@ -978,11 +981,11 @@ export function renderTripChecklist(ctx, id) {
   const { S } = ctx;
   const t = (S.trips || []).find(x => x.id === id);
   if (!t || !(t.memberUids || []).includes(S.user.uid)) {
-    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(homeBtn)}${S.trips ? '<section class="card"><b>找不到這趟旅程</b><p class="small muted" style="margin:0">可能已經被刪除，或你不是這趟旅程的成員。</p></section>' : '<div class="spinner" style="margin:40px auto"></div>'}</div>`;
+    $('#main').innerHTML = `<div class="wrap">${ctx.topBar(homeBtn())}${S.trips ? '<section class="card"><b>找不到這趟旅程</b><p class="small muted" style="margin:0">可能已經被刪除，或你不是這趟旅程的成員。</p></section>' : '<div class="spinner" style="margin:40px auto"></div>'}</div>`;
     ctx.bindTop(); return;
   }
   const seg = localGet('lsseg:' + id) === 'shop' ? 'shop' : 'ck';
-  $('#main').innerHTML = `<div class="wrap has-tabs has-fab">${ctx.topBar(`<div class="row" style="gap:4px;min-width:0">${homeBtn}
+  $('#main').innerHTML = `<div class="wrap has-tabs has-fab">${ctx.topBar(`<div class="row" style="gap:4px;min-width:0">${homeBtn()}
       <div style="min-width:0"><div class="title ellip" style="font-size:17px">${esc(t.name)}</div><div class="tiny faint ellip">${esc(placesText(t.places))}</div></div></div>`)}
     <div class="ttabs" role="tablist" aria-label="清單">
       <button type="button" role="tab" data-ls="ck" aria-selected="${seg === 'ck'}">${ic.list}準備清單</button><button type="button" role="tab" data-ls="shop" aria-selected="${seg === 'shop'}">${ic.bag}購物清單</button></div>
