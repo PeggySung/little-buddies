@@ -308,6 +308,8 @@ export function renderQuizRedo(ctx) {
 }
 
 /* ───────── 個人檔案頁 ───────── */
+// 「關閉」不用說明（深色模式也不是米色）
+const bgHint = v => v === 'off' ? '' : BG_MODES.find(m => m.v === v)?.hint || '';
 export function renderProfile(ctx) {
   const p = ctx.S.profile;
   const core = !!p.coreId;
@@ -325,9 +327,9 @@ export function renderProfile(ctx) {
       <div class="list-row"><span class="k">${ic.idcard}身分</span><span style="flex:1">${core ? '小夥伴' : '旅伴'}</span>${helpBtn('role', '身分說明')}</div>
     </section>
     <section class="card" style="gap:10px">
-      <div class="list-row"><span class="k">${ic.sun}背景天氣動畫</span><span class="tiny faint">只影響這支手機</span></div>
+      <div class="list-row"><span class="k">${ic.sun}背景天氣動畫</span></div>
       <div class="seg3" id="wxMode" role="group" aria-label="背景天氣動畫">${BG_MODES.map(m => `<button type="button" data-v="${m.v}" aria-pressed="${bgMode() === m.v}">${m.label}</button>`).join('')}</div>
-      <p class="tiny faint" id="wxHint" style="margin:0">${BG_MODES.find(m => m.v === bgMode()).hint}</p>
+      <p class="tiny faint" id="wxHint" style="margin:0" ${bgHint(bgMode()) ? '' : 'hidden'}>${bgHint(bgMode())}</p>
     </section>
     <a class="btn full" href="#/me/cards">${ic.money}我的信用卡</a>
     <a class="btn full" href="#/me/edit">${ic.edit}編輯個人檔案</a>
@@ -348,7 +350,7 @@ export function renderProfile(ctx) {
     const b = e.target.closest('button[data-v]'); if (!b) return;
     setBgMode(b.dataset.v);
     $$('#wxMode button').forEach(x => x.setAttribute('aria-pressed', x === b));
-    $('#wxHint').textContent = BG_MODES.find(m => m.v === b.dataset.v).hint;
+    $('#wxHint').textContent = bgHint(b.dataset.v); $('#wxHint').hidden = !bgHint(b.dataset.v);
     toast(b.dataset.v === 'off' ? '已關閉背景天氣動畫' : '已開啟，打開任一趟旅程就看得到');
   });
 }
