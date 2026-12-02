@@ -49,7 +49,7 @@ export function watchCards(db, fn, uid) {
   }
   return () => st.fns.delete(fn);
 }
-// 卡片庫少了預設卡就自動補上（每次打開 app 檢查一次；同時有兩個人在補也不會蓋掉別人的勾選）
+// 卡片庫少了預設卡就自動補上（小夥伴打開 app 時檢查一次；同時有兩個人在補也不會蓋掉別人的勾選）
 let seeded = false;
 async function seedMissing(db) {
   const me = st.uid; if (seeded || !me) return;
@@ -130,8 +130,8 @@ export function methodLabel(c, m) {
 /* ───────── 我的信用卡（#/me/cards）───────── */
 let pageHook = null;
 export function renderMyCards(ctx) {
-  const { S } = ctx, me = S.user.uid;
-  if (!pageHook) pageHook = watchCards(S.db, () => { if (location.hash === '#/me/cards' && !document.querySelector('#sheet, .dlg-bg')) renderMyCards(ctx); }, me);
+  const { S } = ctx, me = S.user.uid, core = !!S.coreId; // 只有小夥伴能新增、修改卡片
+  if (!pageHook) pageHook = watchCards(S.db, () => { if (location.hash === '#/me/cards' && !document.querySelector('#sheet, .dlg-bg')) renderMyCards(ctx); }, core ? me : null);
   const list = allCards(), mine = list.filter(c => (c.owners || []).includes(me)).sort(byName), rest = list.filter(c => !(c.owners || []).includes(me)).sort(byName);
   const pays = phonePays();
   const row = c => {
@@ -148,7 +148,7 @@ export function renderMyCards(ctx) {
       : st.list == null ? '<div class="spinner" style="margin:30px auto" role="status" aria-label="載入中"></div>'
       : st.err ? `<section class="card empty"><p class="small muted" style="margin:0">讀不到卡片庫，可能是安全規則還沒更新。</p></section>`
       : '<div class="spinner" style="margin:30px auto" role="status" aria-label="載入中"></div>'}
-    <button class="btn full" id="ccNew">${ic.plus}新增一張卡</button>
+    ${core ? `<button class="btn full" id="ccNew">${ic.plus}新增一張卡</button>` : '<p class="tiny faint" style="margin:0;text-align:center">沒有你的卡的話，請小夥伴幫忙新增。</p>'}
   </div>`;
   ctx.bindTop();
   $$('[data-phone]').forEach(b => b.addEventListener('click', () => {
@@ -162,7 +162,7 @@ export function renderMyCards(ctx) {
     updateDoc(doc(S.db, 'cardLibrary', c.id), { owners: on ? arrayRemove(me) : arrayUnion(me) }).catch(err);
   }));
   $$('[data-cedit]').forEach(b => b.addEventListener('click', () => openCard(ctx, cardById(b.dataset.cedit), () => { if (location.hash === '#/me/cards') renderMyCards(ctx); })));
-  $('#ccNew').addEventListener('click', () => editCard(ctx, null));
+  $('#ccNew')?.addEventListener('click', () => editCard(ctx, null));
 }
 const err = e => toast(e?.code === 'permission-denied' ? '存不進去：安全規則可能還沒更新' : '儲存失敗：' + (e?.code || e?.message));
 
@@ -174,7 +174,7 @@ function openCard(ctx, c, onFace) {
     ${fs.length > 1 ? `<div class="field"><span>我的卡面 <span class="tiny faint">只改你自己看到的</span></span><div class="cc-faces">${fs.map((f, i) => `<button type="button" data-face="${i}" aria-pressed="${faceIdx(c) === i}">${cardArt(c, 'l', i)}<span class="tiny">${esc(f.name)}</span></button>`).join('')}</div></div>` : ''}
     <div class="field"><span>可以這樣刷</span><div class="mn-filter">${ms.map(([, l]) => `<span class="tag cc-m">${esc(l)}</span>`).join('')}</div>
       ${c.googlePay === false ? '<span class="tiny faint">不能綁 Google Pay</span>' : ''}</div>
-    ${isPreset(c.id) ? '' : `<div class="sheet-acts"><button class="btn full" id="cEdit">${ic.edit}編輯卡片資料</button></div>`}`, s => {
+    ${isPreset(c.id) || !ctx.S.coreId ? '' : `<div class="sheet-acts"><button class="btn full" id="cEdit">${ic.edit}編輯卡片資料</button></div>`}`, s => {
     $$('[data-face]', s).forEach(b => b.addEventListener('click', () => {
       setFace(c, +b.dataset.face); onFace?.();
       $$('[data-face]', s).forEach(y => y.setAttribute('aria-pressed', String(y === b))); $('#cHero', s).innerHTML = cardArt(c, 'xl');

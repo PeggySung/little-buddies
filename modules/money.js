@@ -284,7 +284,7 @@ export function watchMoney(ctx, tripId, onChange) {
       c.settle = Object.fromEntries(snap.docs.map(d => [d.id, d.data()])); c.listeners.forEach(f => f());
     }, err));
     // 卡片庫（跨旅程共用）：卡名、顏色變了也重畫
-    c.unsubs.push(watchCards(ctx.S.db, () => c.listeners.forEach(f => f()), ctx.S.user.uid));
+    c.unsubs.push(watchCards(ctx.S.db, () => c.listeners.forEach(f => f()), ctx.S.coreId ? ctx.S.user.uid : null));
     c.unsubs.push(onSnapshot(collection(ctx.S.db, 'trips', tripId, 'clients'), snap => {
       c.clients = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')); c.listeners.forEach(f => f());
     }, err));
@@ -1055,7 +1055,7 @@ function editExpense(ctx, t, e, pre = null) {
       $$('[data-meth]', box).forEach(b => b.addEventListener('click', () => { method = b.dataset.meth; $$('[data-meth]', box).forEach(y => y.setAttribute('aria-pressed', String(y === b))); }));
     };
     // 卡片庫還沒載入完就打開的話，載入後補畫
-    const offCards = watchCards(S.db, () => { if (!document.body.contains(s)) { offCards(); return; } paintPay(); }, me);
+    const offCards = watchCards(S.db, () => { if (!document.body.contains(s)) { offCards(); return; } paintPay(); }, S.coreId ? me : null);
     const payFields = () => {
       const pf = {};
       if (pay) pf.pay = pay;
