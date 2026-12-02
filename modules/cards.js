@@ -31,7 +31,10 @@ const SEED = [
   { id: 'mega-bt21', bank: '兆豐銀行', name: '兆豐 BT21卡', color: '#7FD1B9', googlePay: true, applePay: true, wallets: [] },
   { id: 'tcb-lohas', bank: '合作金庫', name: '合庫 樂活卡', color: '#3D6B3A', googlePay: true, applePay: true, wallets: [] },
   { id: 'first-wonderful', bank: '第一銀行', name: '一銀 星璨卡', color: '#4FBFBC', googlePay: true, applePay: true, wallets: [] }
-].map(c => ({ ...c, foreignFee: 1.5 }))
+].map(c => ({ ...c, foreignFee: 1.5 }));
+// 預設卡片的卡名、顏色、能不能綁 Google Pay 等以程式裡的資料為準（資料庫裡被改錯也不影響），大家不能改
+export const isPreset = id => SEED.some(c => c.id === id);
+function presetOf(id) { const p = SEED.find(c => c.id === id); if (!p) return {}; const { id: _, ...rest } = p; return rest; }
 const SWATCH = ['#111111', '#E60012', '#B8002E', '#F5A623', '#7FD1B9', '#1E5AA8', '#0F8B5F', '#7A4CC2', '#C9A227', '#8A8F98', '#E5649A', '#00A3C4'];
 
 /* ───────── 即時資料：整個卡片庫只訂閱一次 ───────── */
@@ -40,7 +43,7 @@ export function watchCards(db, fn, uid) {
   st.fns.add(fn); if (uid) st.uid = uid;
   if (!st.unsub) {
     st.unsub = onSnapshot(collection(db, 'cardLibrary'), snap => {
-      st.err = false; st.list = snap.docs.map(d => ({ id: d.id, ...d.data() })); st.fns.forEach(f => f());
+      st.err = false; st.list = snap.docs.map(d => ({ id: d.id, ...d.data(), ...presetOf(d.id) })); st.fns.forEach(f => f());
       if (!snap.metadata?.fromCache) seedMissing(db);
     }, e => { console.warn(e); st.err = true; st.list = st.list || []; st.fns.forEach(f => f()); });
   }
@@ -158,24 +161,40 @@ export function renderMyCards(ctx) {
     renderMyCards(ctx); $(`[data-own="${CSS.escape(c.id)}"]`)?.focus();
     updateDoc(doc(S.db, 'cardLibrary', c.id), { owners: on ? arrayRemove(me) : arrayUnion(me) }).catch(err);
   }));
-  $$('[data-cedit]').forEach(b => b.addEventListener('click', () => editCard(ctx, cardById(b.dataset.cedit), () => { if (location.hash === '#/me/cards') renderMyCards(ctx); })));
+  $$('[data-cedit]').forEach(b => b.addEventListener('click', () => openCard(ctx, cardById(b.dataset.cedit), () => { if (location.hash === '#/me/cards') renderMyCards(ctx); })));
   $('#ccNew').addEventListener('click', () => editCard(ctx, null));
 }
 const err = e => toast(e?.code === 'permission-denied' ? '存不進去：安全規則可能還沒更新' : '儲存失敗：' + (e?.code || e?.message));
 
-function editCard(ctx, c, onFace = null) {
+// 點一張卡：上面是自己的卡面（只存在這支手機），下面是這張卡能怎麼刷；自己新增的卡才能改卡片資料
+function openCard(ctx, c, onFace) {
+  const fs = facesOf(c), ms = methodsFor(c, false);
+  openSheet(`<div class="sheet-h"><h3 class="title">${esc(c.name)}</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+    <div class="cc-hero" id="cHero">${cardArt(c, 'xl')}</div>
+    ${fs.length > 1 ? `<div class="field"><span>我的卡面 <span class="tiny faint">只改你自己看到的</span></span><div class="cc-faces">${fs.map((f, i) => `<button type="button" data-face="${i}" aria-pressed="${faceIdx(c) === i}">${cardArt(c, 'l', i)}<span class="tiny">${esc(f.name)}</span></button>`).join('')}</div></div>` : ''}
+    <div class="field"><span>可以這樣刷</span><div class="mn-filter">${ms.map(([, l]) => `<span class="tag cc-m">${esc(l)}</span>`).join('')}</div>
+      ${c.googlePay === false ? '<span class="tiny faint">不能綁 Google Pay</span>' : ''}</div>
+    ${isPreset(c.id) ? '' : `<div class="sheet-acts"><button class="btn full" id="cEdit">${ic.edit}編輯卡片資料</button></div>`}`, s => {
+    $$('[data-face]', s).forEach(b => b.addEventListener('click', () => {
+      setFace(c, +b.dataset.face); onFace?.();
+      $$('[data-face]', s).forEach(y => y.setAttribute('aria-pressed', String(y === b))); $('#cHero', s).innerHTML = cardArt(c, 'xl');
+    }));
+    $('#cEdit', s)?.addEventListener('click', () => editCard(ctx, c));
+  });
+}
+
+function editCard(ctx, c) {
   const { S } = ctx, me = S.user.uid;
   let color = c?.color || SWATCH[0], gp = c ? c.googlePay !== false : true, ap = c ? !!c.applePay : true;
   openSheet(`<div class="sheet-h"><h3 class="title">${c ? '編輯卡片' : '新增卡片'}</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
-    ${c && facesOf(c).length > 1 ? `<div class="field"><span>我的卡面</span><div class="cc-faces">${facesOf(c).map((f, i) => `<button type="button" data-face="${i}" aria-pressed="${faceIdx(c) === i}">${cardArt(c, 'l', i)}<span class="tiny">${esc(f.name)}</span></button>`).join('')}</div></div>` : ''}
+    ${c ? '<p class="tiny faint" style="margin:0">卡片資料是大家共用的，改了所有人都會看到。</p>' : ''}
     <label class="field"><span>卡名</span><input class="input" id="cName" maxlength="40" value="${esc(c?.name || '')}" placeholder="例如：玉山 熊本熊卡"></label>
     <label class="field"><span>銀行（選填）</span><input class="input" id="cBank" maxlength="20" value="${esc(c?.bank || '')}" placeholder="例如：玉山銀行"></label>
-    <div class="field"><span>顏色</span><div class="cc-colors" id="cColor">${SWATCH.map(h => `<button type="button" data-col="${h}" aria-pressed="${h.toUpperCase() === color.toUpperCase()}" aria-label="顏色 ${h}" style="background:${h}"></button>`).join('')}</div></div>
+    <div class="field"><span>顏色 <span class="tiny faint">（卡片圖示）</span></span><div class="cc-colors" id="cColor">${SWATCH.map(h => `<button type="button" data-col="${h}" aria-pressed="${h.toUpperCase() === color.toUpperCase()}" aria-label="顏色 ${h}" style="background:${h}"></button>`).join('')}</div></div>
     <div class="field"><span>可以綁</span><div class="mn-filter"><button type="button" class="pillbtn" id="cGp" aria-pressed="${gp}">Google Pay</button><button type="button" class="pillbtn" id="cAp" aria-pressed="${ap}">Apple Pay</button></div></div>
     ${c?.wallets?.length ? `<p class="tiny faint" style="margin:0">掃碼付款：${c.wallets.map(w => esc(w.name)).join('、')}</p>` : ''}
     <p class="small" id="cErr" style="margin:0;color:var(--danger)"></p>
     <div class="sheet-acts">${c && c.createdBy === me ? '<button class="btn danger" id="cDel">刪除</button>' : ''}<button class="btn pri" id="cSave">儲存</button></div>`, s => {
-    $$('[data-face]', s).forEach(b => b.addEventListener('click', () => { setFace(c, +b.dataset.face); onFace?.(); $$('[data-face]', s).forEach(y => y.setAttribute('aria-pressed', String(y === b))); }));
     $$('[data-col]', s).forEach(b => b.addEventListener('click', () => { color = b.dataset.col; $$('[data-col]', s).forEach(y => y.setAttribute('aria-pressed', String(y === b))); }));
     $('#cGp', s).addEventListener('click', e => { gp = !gp; e.currentTarget.setAttribute('aria-pressed', gp); });
     $('#cAp', s).addEventListener('click', e => { ap = !ap; e.currentTarget.setAttribute('aria-pressed', ap); });
