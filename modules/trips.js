@@ -438,6 +438,7 @@ export function renderFootprints(ctx, tab) {
     if (location.hash === href) return;
     const y = window.scrollY;
     history.replaceState(null, '', href);
+    ctx.markRoute?.(href.replace(/^#\/?/, ''));
     renderFootprints(ctx, href.split('/').pop());
     window.scrollTo(0, Math.min(y, document.documentElement.scrollHeight - innerHeight));
     $$('#main .wrap > .fp-stats-card ~ *').forEach(el => el.classList.add('fp-fade'));

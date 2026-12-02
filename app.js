@@ -165,7 +165,9 @@ function afterOnboard() {
 }
 // 停掉所有旅程底下（行程、交通住宿、清單、記帳、購物）的即時更新；退出旅程或旅程被刪除時用
 const stopTripSubs = () => { cleanup(); stopAllItems(); stopAllBookings(); stopAllChecklist(); stopAllMoney(); stopAllShop(); };
-const ctx = { S, render, topBar, bindTop, brand, afterOnboard, stopTripSubs, inviteCode: () => pendingJoin.get(), signOut: () => { try { localStorage.removeItem(`lb-coreCheck-${S.user?.uid}`); } catch {} stopTrips(); stopTripSubs(); return signOut(auth); }, setProfile: p => { S.profile = p; } };
+// 頁面自己用 replaceState 換網址（例如足跡切換明細）時告訴路由，叉叉才知道要回哪個明細
+const markRoute = r => { lastRoute = r; };
+const ctx = { S, render, topBar, bindTop, brand, afterOnboard, stopTripSubs, markRoute, inviteCode: () => pendingJoin.get(), signOut: () => { try { localStorage.removeItem(`lb-coreCheck-${S.user?.uid}`); } catch {} stopTrips(); stopTripSubs(); return signOut(auth); }, setProfile: p => { S.profile = p; } };
 ctx.afterProfileSave = makeSync(ctx);
 window.addEventListener('hashchange', () => { resetPlanUI(); render(); navSlide(); });
 
