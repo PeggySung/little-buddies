@@ -327,6 +327,11 @@ export function renderMoney(ctx, t) {
     write(updateDoc(doc(ctx.S.db, 'trips', t.id, 'expenses', e.id), { rec: on, updatedBy: me, updatedAt: serverTimestamp() }));
   }));
   $('#ccTodo', host)?.addEventListener('click', () => { localSet('cctodo', localGet('cctodo') === '1' ? null : '1'); renderMoney(ctx, t); });
+  $$('[data-ccg]', host).forEach(b => b.addEventListener('click', () => {
+    let sh = {}; try { sh = JSON.parse(localGet('ccshut:' + t.id) || '{}'); } catch {}
+    const k = b.dataset.ccg; if (sh[k]) delete sh[k]; else sh[k] = 1;
+    localSet('ccshut:' + t.id, JSON.stringify(sh)); renderMoney(ctx, t); $(`[data-ccg="${CSS.escape(k)}"]`, host)?.focus();
+  }));
   $('#lfFold', host)?.addEventListener('click', () => { localSet('lffold', localGet('lffold') === '1' ? null : '1'); renderMoney(ctx, t); $('#lfFold', host)?.focus(); });
   $$('[data-mfold]', host).forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.mfold, closing = b.getAttribute('aria-expanded') === 'true';
@@ -351,7 +356,7 @@ export function renderMoney(ctx, t) {
     toast(`已幫「${name}」建檔`);
   }));
   const fab = $('#fab');
-  if (fab) { fab.classList.remove('hidden'); fab.onclick = () => editExpense(ctx, t, null); }
+  if (fab) { fab.classList.toggle('hidden', tab !== 'list'); fab.onclick = () => editExpense(ctx, t, null); } // 只有明細頁能新增
 }
 
 function listHTML(t, list, me, solo, rfc) {
@@ -470,6 +475,7 @@ function cardTabHTML(t, list, me) {
   const xs = list.filter(e => e.pay === 'card' && onePayer(e) === me);
   if (!xs.length) return `${leftHTML(t, me)}<section class="card empty"><p class="small muted" style="margin:0">還沒有你刷卡的記帳。記帳時選「刷卡」和哪張卡，回國後在這裡對帳單。</p></section>`;
   const todo = localGet('cctodo') === '1', done = xs.filter(e => e.rec).length;
+  let shut = {}; try { shut = JSON.parse(localGet('ccshut:' + t.id) || '{}'); } catch {}
   const left = leftHTML(t, me);
   const groups = new Map();
   xs.forEach(e => { const k = e.cardId ? `${e.cardId}|${e.method || ''}` : ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
@@ -481,16 +487,16 @@ function cardTabHTML(t, list, me) {
     const n = g.filter(e => e.rec).length, shown = cid && todo ? g.filter(e => !e.rec) : g;
     if (!shown.length) return '';
     const tot = {}; g.forEach(e => tot[e.cur] = (tot[e.cur] || 0) + toC(e.amount));
-    return `<section class="sec"><div class="cc-gh">${cid ? cardArt(c, 'm') : ''}<span class="cc-gt"><b>${cid ? esc(shortName(c)) : '還沒選卡'}</b>
+    const open = !shut[k];
+    return `<section class="sec"><button type="button" class="cc-gh" data-ccg="${esc(k)}" aria-expanded="${open}">${cid ? cardArt(c, 'm') : ''}<span class="cc-gt"><b>${cid ? esc(shortName(c)) : '還沒選卡'}</b>
         <span class="tiny muted">${cid ? `${m ? esc(methodLabel(c, m)) + '・' : ''}` : '點一下補選是哪張卡・'}<span class="num">${Object.entries(tot).map(([cu, v]) => money(v, cu)).join('＋')}</span></span></span>
-        ${cid ? `<span class="cc-n num ${n === g.length ? 'ok' : ''}">${n === g.length ? ic.check : ''}${n}/${g.length}</span>` : ''}</div>
-      <div class="ck-list">${shown.map(e => `<div class="ck cc-ck">${cid ? `<button type="button" class="ck-box" data-rec="${esc(e.id)}" role="checkbox" aria-checked="${!!e.rec}" aria-label="${esc(e.name)} 已核對">${e.rec ? ic.check : ''}</button>` : ''}
+        ${cid ? `<span class="cc-n num ${n === g.length ? 'ok' : ''}">${n === g.length ? ic.check : ''}${n}/${g.length}</span>` : ''}${ic.down}</button>
+      ${open ? `<div class="ck-list">${shown.map(e => `<div class="ck cc-ck">${cid ? `<button type="button" class="ck-box" data-rec="${esc(e.id)}" role="checkbox" aria-checked="${!!e.rec}" aria-label="${esc(e.name)} 已核對">${e.rec ? ic.check : ''}</button>` : ''}
           <button type="button" class="cc-it" data-ex="${esc(e.id)}" aria-label="${esc(e.name)}，編輯"><span class="mn-name">${esc(e.name)}</span><span class="tiny faint num">${md(e.date)}</span></button>
-          <b class="num cc-amt">${money(toC(e.amount), e.cur)}</b></div>`).join('')}</div></section>`;
+          <b class="num cc-amt">${money(toC(e.amount), e.cur)}</b></div>`).join('')}</div>` : ''}</section>`;
   }).join('');
-  return `${left}<section class="card" style="gap:8px"><div class="row" style="justify-content:space-between"><b>帳單核對</b><span class="num"><b>${done}</b> / ${xs.length}</span></div>
-      <div class="cc-bar" aria-hidden="true"><i style="width:${Math.round(done / xs.length * 100)}%"></i></div></section>
-    <div class="mn-filter"><button type="button" class="pillbtn" id="ccTodo" aria-pressed="${todo}">只看還沒核對</button></div>
+  return `${left}<div class="cc-sum"><b>帳單核對</b><span class="cc-bar" aria-hidden="true"><i style="width:${Math.round(done / xs.length * 100)}%"></i></span>
+      <span class="num small"><b>${done}</b>/${xs.length}</span><button type="button" class="pillbtn sm" id="ccTodo" aria-pressed="${todo}">只看未核對</button></div>
     ${secs || '<div class="card empty"><p class="small muted" style="margin:0">全部核對完了 🎉</p></div>'}`;
 }
 

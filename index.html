@@ -922,6 +922,14 @@ html:not([data-theme="dark"]) #wxbg.wx-snow .p-night { background: linear-gradie
 .ck-box.sm { width: 26px; height: 26px; margin: 0; border-radius: 8px; }
 .cc-warn { margin-left: auto; flex-shrink: 0; font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: #FDE7E4; color: #B3261E; }
 html[data-theme="dark"] .cc-warn { background: rgba(255,120,100,.18); color: #FF9C8C; }
+.cc-sum { display: flex; align-items: center; gap: 10px; padding: 2px 2px 0; }
+.cc-sum .cc-bar { flex: 1; height: 6px; min-width: 40px; }
+.pillbtn.sm { min-height: 32px; padding: 2px 12px; font-size: 12.5px; }
+button.cc-gh { width: 100%; border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+button.cc-gh > svg { flex-shrink: 0; color: var(--ink3); transition: transform .2s; }
+button.cc-gh[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.cc-secth { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 4px; padding-bottom: 6px; border-bottom: 1.5px solid var(--line); font-weight: 800; font-size: 15px; color: var(--ink); }
+.cc-secth span { font-size: 12px; font-weight: 600; color: var(--ink3); }
 /* 自己畫的下拉選單（電腦上） */
 .fsel { position: relative; }
 .fsel-native { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }

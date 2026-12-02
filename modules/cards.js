@@ -213,9 +213,11 @@ export function openCard(ctx, c0, onFace) {
       </div>`;
     s.innerHTML = `<div class="sheet-h"><h3 class="title">${esc(c.name)}</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
     <div class="cc-hero" id="cHero">${cardArt(c, 'xl')}</div>
-    ${fs.length > 1 ? `<div class="field"><span>我的卡面 <span class="tiny faint">只改你自己看到的</span></span><div class="cc-faces">${fs.map((f, i) => `<button type="button" data-face="${i}" aria-pressed="${faceIdx(c) === i}">${cardArt(c, 'l', i)}<span class="tiny">${esc(f.name)}</span></button>`).join('')}</div></div>` : ''}
+    ${fs.length > 1 || owned ? '<div class="cc-secth">我的設定<span>只影響你自己，別人看不到也改不到</span></div>' : ''}
+    ${fs.length > 1 ? `<div class="field"><span>我的卡面</span><div class="cc-faces">${fs.map((f, i) => `<button type="button" data-face="${i}" aria-pressed="${faceIdx(c) === i}">${cardArt(c, 'l', i)}<span class="tiny">${esc(f.name)}</span></button>`).join('')}</div></div>` : ''}
     ${owned ? `<label class="field"><span>結帳日</span><select class="input" id="cStmt" aria-label="結帳日"><option value="">還沒設定（用每月 1 號到月底估算）</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${me.stmt === i + 1 ? 'selected' : ''}>每月 ${i + 1} 號</option>`).join('')}</select></label>
       ${(c.conditions || []).length ? `<div class="field"><span>我符合的條件</span><div class="ck-list">${c.conditions.map(x => `<div class="ck"><button type="button" class="ck-box" data-cond="${esc(x.id)}" role="checkbox" aria-checked="${(me.conds || []).includes(x.id)}" aria-label="${esc(x.text)}">${(me.conds || []).includes(x.id) ? ic.check : ''}</button><span class="small" style="padding-top:12px">${esc(x.text)}</span></div>`).join('')}</div></div>` : ''}` : ''}
+    <div class="cc-secth">卡片資料<span>${core ? '小夥伴共用' : '由小夥伴維護'}${owned ? '・「已登錄」是你自己的' : ''}</span></div>
     <div class="field"><span>可以這樣刷</span><div class="mn-filter">${ms.map(([, l]) => `<span class="tag cc-m">${esc(l)}</span>`).join('')}</div>
       ${c.googlePay === false ? '<span class="tiny faint">不能綁 Google Pay</span>' : ''}</div>
     <div class="field"><span>回饋規則 ${c.checkedAt ? `<span class="tiny faint">資料日期 ${esc(c.checkedAt)}</span>` : ''}</span>
@@ -252,10 +254,11 @@ export function openCard(ctx, c0, onFace) {
 function promptSheet(ctx, c) {
   openSheet(`<div class="sheet-h"><h3 class="title">查詢 prompt</h3><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
     <p class="small muted" style="margin:0">複製後貼到 Claude、ChatGPT 或其他 AI，請它查「${esc(c?.name || '這張卡')}」最新的回饋，再把它回的 JSON 貼回來。</p>
-    <label class="field"><span>要去的國家</span><input class="input" id="pCty" maxlength="60" value="${esc(localGet('promptCty') || '日本')}" placeholder="例如：日本、韓國"></label>
+    <label class="field"><span>要去的國家</span><select class="input" id="pCty" aria-label="要去的國家">${COUNTRIES.map(x => `<option value="${esc(x.code)}" ${x.code === (localGet('promptCty') || 'JP') ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     <div class="sheet-acts"><button class="btn pri" id="pCopy">複製 prompt</button></div>`, s => {
+    fancySelect($('#pCty', s));
     $('#pCopy', s).addEventListener('click', () => {
-      const cty = $('#pCty', s).value.trim() || '日本'; localSet('promptCty', cty);
+      const code = $('#pCty', s).value || 'JP', cty = `${COUNTRIES.find(x => x.code === code)?.name || code}（${code}）`; localSet('promptCty', code);
       const cur = c ? (({ id, name, bank, color, foreignFee, googlePay, applePay, wallets, conditions, rules, sources, checkedAt }) => ({ id, name, bank, color, foreignFee, googlePay, applePay, wallets, conditions, rules, sources, checkedAt }))(c) : null;
       copyText(queryPrompt(c, cty, today(), cur)); closeSheet();
     });
