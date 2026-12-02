@@ -430,9 +430,8 @@ div.sh-main { cursor: default; }
 .wm-pin circle { fill: var(--card); stroke: var(--stamp); stroke-width: 2px; }
 .wm-pin.cl circle { fill: var(--stamp); stroke: var(--card); }
 .wm-pin.cl text { fill: #fff; font-size: 12px; font-weight: 800; text-anchor: middle; font-family: inherit; }
-.wm-pin > circle { transition: fill .15s, stroke-width .15s; }
-.wm-pin:hover > circle { stroke-width: 3.5px; fill: color-mix(in srgb, var(--stamp) 16%, var(--card)); } /* 只有外圈變粗、底色變淡橘，裡面的圖示不變 */
-.wm-pin.cl:hover > circle { fill: color-mix(in srgb, var(--stamp) 82%, #000); }
+.wm-pin > circle { transition: stroke-width .15s; }
+.wm-pin:hover > circle { stroke-width: 3.5px; } /* 只有外圈變粗，顏色和裡面的圖示不變 */
 [data-theme="dark"] .wm-pin.cl text { fill: var(--card); }
 /* 目前位置 */
 .wm-me { pointer-events: none; }
